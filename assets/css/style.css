@@ -143,3 +143,8 @@ footer{border-top:1px solid var(--line);padding:22px;text-align:center;color:var
 .fleet-group a{color:var(--ink);text-decoration:none}
 .fleet-group a strong{color:var(--mint-dark)}
 .fleet-group a:hover{text-decoration:underline}
+
+.ad-slot{margin:22px auto;text-align:center}
+.ad-label{display:none;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#666;text-align:center;margin-bottom:6px}
+.ad-slot.filled .ad-label{display:block}
+@media (max-width:760px){.ad-slot.leader-slot{display:none}}
