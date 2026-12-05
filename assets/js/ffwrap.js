@@ -28,10 +28,16 @@ export async function loadEngine(onProgress) {
     ]);
     const inst = new FFmpeg();
     if (onProgress) inst.on('progress', onProgress);
-    const baseF = `${CDN}/@ffmpeg/ffmpeg@${FF_VERSIONS.ffmpeg}/dist/esm`;
     const baseC = `${CDN}/@ffmpeg/core@${FF_VERSIONS.core}/dist/esm`;
     await inst.load({
-      classWorkerURL: await toBlobURL(`${baseF}/worker.js`, 'text/javascript'),
+      /* The class worker is vendored same-origin (assets/js/ffworker/):
+         @ffmpeg/ffmpeg's ESM worker.js uses RELATIVE imports, which cannot
+         resolve inside a blob: module worker — a blob classWorkerURL leaves
+         the worker dead on arrival and load() never resolves (proven
+         headlessly on the fleet's ToonMint build). A real same-origin URL
+         makes its imports resolve. The core has no relative imports, so
+         blob URLs are fine for it. */
+      classWorkerURL: new URL('./ffworker/worker.js', import.meta.url).href,
       coreURL: await toBlobURL(`${baseC}/ffmpeg-core.js`, 'text/javascript'),
       wasmURL: await toBlobURL(`${baseC}/ffmpeg-core.wasm`, 'application/wasm')
     });

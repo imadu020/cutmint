@@ -25,6 +25,10 @@ Rendering and analysis use **FFmpeg** (https://ffmpeg.org) via
 the LGPL/GPL (the wasm core build includes libx264, a GPL component).
 CutMint's own code calls FFmpeg as a separate program/library and does not
 modify it.
+The @ffmpeg/ffmpeg class worker (`assets/js/ffworker/worker.js`, `const.js`,
+`errors.js`) is vendored verbatim from the @ffmpeg/ffmpeg 0.12.15 npm package
+(MIT © FFmpeg.wasm authors) because its relative imports cannot resolve inside
+a blob-URL module worker; it is served same-origin, unmodified.
 
 ## CutMint code
 CutMint's own source in this repository is the product of the WebMint fleet.
