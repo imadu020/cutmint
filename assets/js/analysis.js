@@ -81,13 +81,14 @@ export async function analyseMedia(media, ctl) {
   const entry = files.get(media.id);
   const result = { duration: media.dur || 0, windows: [], silences: [], motion: [], hasAudio: false, complete: false };
   if (media.kind === 'image') { result.complete = true; media.analysis = result; return result; }
-  if (!entry || !entry.file) { media.analysis = result; return result; }
+  if (!entry || (!entry.file && !entry.url)) { media.analysis = result; return result; }
 
   // --- audio path ---
   try {
     let pcmInfo = null;
     if (media.kind === 'audio') {
-      pcmInfo = await decodePcm(await entry.file.arrayBuffer());
+      const buf = entry.file ? await entry.file.arrayBuffer() : await (await fetch(entry.url)).arrayBuffer();
+      pcmInfo = await decodePcm(buf);
     } else {
       const safe = 'an_' + media.id.replace(/[^a-z0-9]/gi, '') + '.' + (media.name.split('.').pop() || 'mp4').replace(/[^a-z0-9]/gi, '');
       const wav = safe + '.wav';

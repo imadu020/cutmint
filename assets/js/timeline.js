@@ -54,19 +54,19 @@ export class Timeline {
 
   xToTime(e) {
     const r = this.el.inner.getBoundingClientRect();
-    return clamp((e.clientX - r.left - 84) / this.px, 0, Math.max(0, timelineDuration()));
+    return clamp((e.clientX - r.left - 76) / this.px, 0, Math.max(0, timelineDuration()));
   }
 
   render() {
     const dur = timelineDuration();
-    const width = 84 + Math.max(dur * this.px + 120, this.el.scroll.clientWidth - 8);
+    const width = 76 + Math.max(dur * this.px + 120, this.el.scroll.clientWidth - 8);
     this.el.inner.style.width = width + 'px';
     this.el.dur.textContent = dur ? 'Length ' + fmtClock(dur) : '';
     // ruler ticks
     const step = this.px > 40 ? 1 : this.px > 16 ? 5 : this.px > 7 ? 10 : 30;
     let rh = '';
     for (let t = 0; t <= dur + step; t += step) {
-      rh += `<span class="tick" style="left:${84 + t * this.px}px">${fmtClock(t)}</span>`;
+      rh += `<span class="tick" style="left:${76 + t * this.px}px">${fmtClock(t)}</span>`;
     }
     this.el.ruler.innerHTML = rh;
     const starts = clipStarts();
@@ -108,7 +108,7 @@ export class Timeline {
   }
 
   setPlayhead(t) {
-    this.el.head.style.transform = `translateX(${84 + t * this.px}px)`;
+    this.el.head.style.transform = `translateX(${76 + t * this.px}px)`;
   }
 
   attachDrag(blk) {

@@ -62,7 +62,7 @@ const KEY = 'cutmint-project-v1';
 export function save() {
   try {
     const data = {
-      media: S.media.map(({ analysis, ...m }) => ({ ...m, analysis: analysis ? { ...analysis, windows: undefined, motion: undefined } : undefined })),
+      media: S.media.map(({ analysis, ...m }) => m), // analysis is session-only; re-run on demand
       clips: S.clips, audioClips: S.audioClips, captions: S.captions, texts: S.texts,
       capStyle: S.capStyle, duckMusic: S.duckMusic, name: S.name
     };
