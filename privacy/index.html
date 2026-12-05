@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy — Your Files Never Leave Your Device | CutMint</title>
+<meta name="description" content="CutMint has no server and no accounts. Your video, audio and image files are processed locally in your browser and are never uploaded. This page explains exactly what stays on your device.">
+<link rel="canonical" href="https://cutmint.pages.dev/privacy/">
+<meta property="og:title" content="CutMint Privacy">
+<meta property="og:description" content="No uploads, no accounts, no tracking of your media. Everything is processed on your device.">
+<meta property="og:url" content="https://cutmint.pages.dev/privacy/">
+<link rel="icon" href="../assets/img/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../"><svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#00BFA5"/><path d="M9 23V9l7 8 7-8v14" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Cut<strong>Mint</strong></span></a>
+  <nav><a href="../">Editor</a><a href="../how-it-works/">How it works</a><a href="../auto-edit/">Auto-Edit guide</a></nav>
+</header>
+<main class="page">
+  <h1>Privacy: nothing uploads, ever</h1>
+  <p><b>The short version:</b> CutMint has no server, no accounts and no upload button — because there is nowhere to upload to. Your files are read by your own browser, edited by your own device, and the exported MP4 is generated locally and downloaded straight from the page.</p>
+
+  <h2>What happens to your files</h2>
+  <ul>
+    <li>Files you drop in are held in the tab's memory as local object URLs. They are never transmitted over the network by CutMint.</li>
+    <li>Analysis (loudness, motion, beats) and rendering (FFmpeg.wasm) run in the page, on your device.</li>
+    <li>When you close or reload the tab, the file handles disappear. Only your project structure (clip names, trims, captions, settings) is kept, in your browser's local storage, so you can re-link the same files and continue.</li>
+    <li>Built-in music loops are ordinary audio files served with this website, like its images.</li>
+  </ul>
+
+  <h2>What does load from the network</h2>
+  <ul>
+    <li>The page itself (HTML, CSS, JavaScript) from Cloudflare Pages.</li>
+    <li>The FFmpeg.wasm video engine (~32 MB) from the jsDelivr CDN — only when you first use analysis or export, and cached by your browser afterwards. It is a general-purpose media library; it receives your media only inside your tab's memory, the same as the rest of the app.</li>
+    <li><b>Speech captions</b> are the one exception to “everything is local”: if you use them, your browser's built-in speech recognition may send the audio it hears to your browser maker's speech service (for example Google, for Chrome). That is your browser's feature, under your browser's privacy policy — CutMint only receives the resulting text. The feature is clearly labelled in the app, and it is off unless you start it.</li>
+  </ul>
+
+  <h2>Cookies and tracking</h2>
+  <p>CutMint sets no cookies and includes no analytics or advertising trackers in the editor. Your media, captions and projects are never collected.</p>
+
+  <h2>Your responsibility</h2>
+  <p>Only edit media you have the right to use. Built-in music is by Kevin MacLeod under the Creative Commons Attribution 4.0 licence — credit is included in the app and the licences file, and exports made with it should keep that credit where the licence requires it.</p>
+  <p><a href="../">← Back to the editor</a></p>
+</main>
+<footer><p><b>CutMint</b> — free browser video editor. <a href="../how-it-works/">How it works</a> · <a href="../auto-edit/">Auto-Edit guide</a></p></footer>
+</body>
+</html>

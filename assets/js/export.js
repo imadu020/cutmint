@@ -1,0 +1,182 @@
+/* CutMint export: render the timeline to a downloadable MP4, fully in the
+   browser with FFmpeg.wasm. Segments are normalised, joined (concat or
+   xfade), the music bed is mixed with optional ducking, and captions are
+   burned in — via libass (ASS) when the engine has it, otherwise via
+   canvas-rendered PNG overlays (identical styling to the preview). */
+import { S, mediaById, clipLen } from './state.js';
+import { toAss, clamp } from './core.js';
+import { segmentArgs, joinArgs, finalPassArgs, PRESETS } from './ffargs.js';
+import * as ffw from './ffwrap.js';
+import { mediaBytes } from './analysis.js';
+
+function extOf(name, fallback) {
+  const e = (String(name).split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return e && e.length <= 5 ? e : fallback;
+}
+
+function wrapText(ctx, text, maxW) {
+  const words = String(text).split(/\s+/);
+  const lines = [];
+  let line = '';
+  for (const w of words) {
+    const test = line ? line + ' ' + w : w;
+    if (ctx.measureText(test).width > maxW && line) { lines.push(line); line = w; }
+    else line = test;
+  }
+  if (line) lines.push(line);
+  return lines.slice(0, 4);
+}
+
+async function canvasPng(draw, W, H) {
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  draw(ctx, W, H);
+  const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+function drawCaptionPng(cap, style, W, H) {
+  return canvasPng((ctx) => {
+    const scale = H / 720;
+    const fs = style.size * scale;
+    ctx.font = `700 ${fs}px Arial, sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const lines = wrapText(ctx, cap.text.replace(/\n/g, ' '), W * 0.88);
+    const lh = fs * 1.25, blockH = lines.length * lh + fs * 0.5;
+    let cy = style.position === 'top' ? H * 0.07 + blockH / 2 : style.position === 'middle' ? H / 2 : H * 0.93 - blockH / 2;
+    if (style.bg) {
+      const wMax = Math.max(...lines.map(l => ctx.measureText(l).width)) + fs * 0.9;
+      ctx.fillStyle = 'rgba(0,0,0,0.62)';
+      ctx.beginPath();
+      ctx.roundRect(W / 2 - wMax / 2, cy - blockH / 2, wMax, blockH, fs * 0.25);
+      ctx.fill();
+    }
+    ctx.fillStyle = style.color;
+    lines.forEach((l, i) => ctx.fillText(l, W / 2, cy - blockH / 2 + lh * (i + 0.5) + fs * 0.25));
+  }, W, H);
+}
+
+function drawTextPng(tx, W, H) {
+  return canvasPng((ctx) => {
+    const scale = H / 720;
+    const fs = (tx.size || 44) * scale;
+    ctx.font = `800 ${fs}px Arial, sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = fs * 0.18; ctx.shadowOffsetY = fs * 0.05;
+    const lines = wrapText(ctx, tx.text, W * 0.9);
+    const lh = fs * 1.22;
+    const y0 = tx.pos === 'top' ? H * 0.1 : tx.pos === 'middle' ? H / 2 - (lines.length * lh) / 2 : H * 0.86 - lines.length * lh;
+    ctx.fillStyle = tx.color || '#FFFFFF';
+    lines.forEach((l, i) => ctx.fillText(l, W / 2, y0 + lh * (i + 0.5)));
+  }, W, H);
+}
+
+export async function runExport({ preset, burnCaptions, duck, filename, ui }) {
+  const { W, H } = PRESETS[preset];
+  const setP = (frac, label) => ui.progress(clamp(frac, 0, 1), label);
+  const totalDur = S.clips.reduce((a, c) => a + clipLen(c), 0);
+  if (!totalDur) throw new Error('The timeline is empty — add clips first.');
+  ffw.setProgress(null);
+  setP(0.01, 'Loading the video engine (one-time download, ~32 MB)…');
+  await ffw.loadEngine();
+  const filters = await ffw.probeFilters().catch(() => ({ subtitles: false }));
+  const written = [];
+  const write = async (name, data) => { await ffw.writeFile(name, data); written.push(name); };
+
+  try {
+    // 1) inputs
+    const mediaIndex = new Map();
+    const usedMedia = [...new Set([...S.clips.map(c => c.mediaId), ...S.audioClips.map(a => a.mediaId)])];
+    let n = 0;
+    for (const mid of usedMedia) {
+      const m = mediaById(mid);
+      if (!m) throw new Error('A timeline file is missing — re-link it in the bin.');
+      const name = `in${n}.${extOf(m.name, m.kind === 'audio' ? 'mp3' : 'mp4')}`;
+      await write(name, await mediaBytes(m));
+      mediaIndex.set(mid, name);
+      n++;
+      setP(0.03 + 0.05 * (n / usedMedia.length), 'Preparing ' + m.name + '…');
+    }
+
+    // 2) segments
+    const segInfos = [];
+    for (let i = 0; i < S.clips.length; i++) {
+      const clip = S.clips[i];
+      const m = mediaById(clip.mediaId);
+      const out = `seg${i}.mp4`;
+      setP(0.08 + 0.55 * (i / S.clips.length), `Rendering clip ${i + 1} of ${S.clips.length}…`);
+      let segDone = false;
+      ffw.setProgress(({ time }) => {
+        const len = clipLen(clip);
+        if (len > 0) setP(0.08 + 0.55 * ((i + Math.min(1, time / 1e6 / len)) / S.clips.length), `Rendering clip ${i + 1} of ${S.clips.length}…`);
+      });
+      await ffw.exec(segmentArgs(clip, { kind: m.kind, hasAudio: m.hasAudio !== false }, mediaIndex.get(clip.mediaId), out, preset));
+      segDone = true;
+      written.push(out);
+      segInfos.push({ name: out, len: clipLen(clip), transitionOut: clip.transitionOut, transitionDur: clip.transitionDur });
+    }
+    ffw.setProgress(null);
+
+    // 3) join
+    setP(0.66, 'Joining clips…');
+    const join = joinArgs(segInfos, 'joined.mp4', 'list.txt');
+    if (join.mode === 'concat') {
+      await write('list.txt', new TextEncoder().encode(segInfos.map(s => `file '${s.name}'`).join('\n')));
+    }
+    await ffw.exec(join.args);
+    written.push('joined.mp4');
+    let current = 'joined.mp4';
+    const joinedDur = join.duration;
+
+    // 4) final pass (music + captions + text)
+    const music = S.audioClips.map((a, i) => ({
+      name: mediaIndex.get(a.mediaId), in: a.in, out: a.out, span: a.span || (a.out - a.in),
+      start: a.start, volume: a.volume, loop: a.loop
+    }));
+    const useAss = burnCaptions && S.captions.length && filters.subtitles;
+    let assName = null;
+    const captionPngs = [], textPngs = [];
+    if (burnCaptions && S.captions.length) {
+      if (useAss) {
+        assName = 'caps.ass';
+        await write(assName, new TextEncoder().encode(toAss(S.captions, S.capStyle)));
+      } else {
+        for (let i = 0; i < S.captions.length && i < 200; i++) {
+          const name = `cap${i}.png`;
+          await write(name, await drawCaptionPng(S.captions[i], S.capStyle, W, H));
+          captionPngs.push({ name, start: S.captions[i].start, end: S.captions[i].end });
+        }
+      }
+    }
+    for (let i = 0; i < S.texts.length; i++) {
+      const name = `txt${i}.png`;
+      await write(name, await drawTextPng(S.texts[i], W, H));
+      textPngs.push({ name, start: S.texts[i].start, end: S.texts[i].end });
+    }
+    const fp = finalPassArgs({ base: current, music, assName, captionPngs, textPngs, duck }, 'final.mp4', joinedDur);
+    if (fp) {
+      setP(0.8, 'Mixing music and burning captions…');
+      ffw.setProgress(({ time }) => setP(0.8 + 0.15 * Math.min(1, time / 1e6 / Math.max(1, joinedDur)), 'Mixing music and burning captions…'));
+      await ffw.exec(fp);
+      ffw.setProgress(null);
+      written.push('final.mp4');
+      current = 'final.mp4';
+    }
+
+    // 5) download
+    setP(0.97, 'Preparing download…');
+    const data = await ffw.readFile(current);
+    const blob = new Blob([data.buffer], { type: 'video/mp4' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename || 'cutmint-video.mp4';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 8000);
+    setP(1, 'Done — your MP4 is downloading.');
+    return { duration: joinedDur, size: blob.size, usedAss: !!useAss };
+  } finally {
+    for (const f of written) ffw.deleteFile(f);
+    ffw.setProgress(null);
+  }
+}

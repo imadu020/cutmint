@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How CutMint Works — Editing Video Without Uploading Anything</title>
+<meta name="description" content="How CutMint edits video entirely inside your browser: the media bin, timeline, analysis engine, FFmpeg.wasm rendering, autosave and re-linking, and the honest limits of on-device editing.">
+<link rel="canonical" href="https://cutmint.pages.dev/how-it-works/">
+<meta property="og:title" content="How CutMint Works">
+<meta property="og:description" content="A full video editor that runs in the browser tab. How each part works — and its honest limits.">
+<meta property="og:url" content="https://cutmint.pages.dev/how-it-works/">
+<link rel="icon" href="../assets/img/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../"><svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#00BFA5"/><path d="M9 23V9l7 8 7-8v14" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Cut<strong>Mint</strong></span></a>
+  <nav><a href="../">Editor</a><a href="../auto-edit/">Auto-Edit guide</a><a href="../privacy/">Privacy</a></nav>
+</header>
+<main class="page">
+  <h1>How CutMint works</h1>
+  <p>CutMint is a video editor that lives in a web page. There is no server behind it: your browser does the editing and the rendering, on your device, with your files staying exactly where they are.</p>
+
+  <h2>The media bin</h2>
+  <p>Drop in up to 200 video, audio or image files. Your browser reads their duration and size and shows thumbnails. Files are held in the page's memory as local object URLs — nothing is uploaded, copied to a cloud, or sent anywhere. If you close the tab, the file handles are gone (see <i>Autosave</i> below).</p>
+
+  <h2>The timeline</h2>
+  <p>Four tracks: <b>Video</b> (clips end to end — drag to reorder, drag the edges to trim, <span class="kbd">✂ Split</span> cuts a clip at the playhead), <b>Music</b> (audio clips placed anywhere, loopable), <b>Captions</b> and <b>Text</b>. Clips can fade into each other (crossfade) or dip to black; the preview blends transitions live using two stacked players. Per-clip volume, mute and speed are in the <i>Selected item</i> panel.</p>
+
+  <h2>Analysis (what Auto-Edit sees)</h2>
+  <p>When Auto-Edit or the silence remover needs to understand a clip, CutMint extracts its audio track with the built-in FFmpeg engine (a small mono WAV), measures loudness in 50&nbsp;ms windows, and marks silent regions. It also samples video frames on a tiny 64×36 canvas and measures how much each frame changes — motion. Music is analysed for beats with energy-onset detection. All of this happens per-file with a progress list, and you can cancel.</p>
+
+  <h2>Export</h2>
+  <p>Export renders each timeline clip to a uniform segment, joins them (with crossfades where set), mixes the music bed — ducking it under loud speech with a sidechain compressor — burns captions in, and hands you an MP4 download. The engine is <a href="https://ffmpeg.org">FFmpeg</a> compiled to WebAssembly, downloaded once (~32&nbsp;MB) from a public CDN when you first use a feature that needs it. The editor itself works without it.</p>
+
+  <h2>Autosave and re-linking</h2>
+  <p>Your project structure (clips, trims, captions, settings) is saved automatically in your browser's local storage. Browsers are not allowed to keep your actual media files between visits, so after a reload the project returns but media items show <i>re-link needed</i> — drop the same files again (they are matched by name and size) and everything reconnects.</p>
+
+  <h2>Honest limits</h2>
+  <ul>
+    <li><b>Rendering speed</b> depends on your device. A phone can edit happily but a long 1080p export will take a while.</li>
+    <li><b>Very large files</b> (multi-GB) can run into browser memory limits during export, because the engine keeps files in memory.</li>
+    <li><b>Speech captions</b> use your browser's speech recognition, which listens through your microphone while a clip plays aloud — it cannot read a file directly, and language support varies by browser.</li>
+    <li><b>Auto-Edit's taste</b> is smart rules (loud + moving + not silent), not a human editor's judgement. It builds a strong first cut; you finish it.</li>
+  </ul>
+  <p><a href="../">← Back to the editor</a></p>
+</main>
+<footer><p><b>CutMint</b> — free browser video editor. <a href="../privacy/">Privacy</a> · <a href="../auto-edit/">Auto-Edit guide</a></p></footer>
+</body>
+</html>

@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CutMint — Free Online Video Editor with Auto-Edit (No Watermark, No Sign-Up)</title>
+<meta name="description" content="CutMint is a free video editor that runs entirely in your browser. Drop in up to 200 clips, let Auto-Edit cut them to the beat, add captions, and export MP4 — no watermark, no sign-up, and your files never leave your device.">
+<link rel="canonical" href="https://cutmint.pages.dev/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="CutMint">
+<meta property="og:title" content="CutMint — Free Online Video Editor with Auto-Edit">
+<meta property="og:description" content="Edit video in your browser: auto-edit up to 200 clips to the beat, captions, music, MP4 export. No watermark, no sign-up, files never leave your device.">
+<meta property="og:url" content="https://cutmint.pages.dev/">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/css/style.css">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebApplication","name":"CutMint","url":"https://cutmint.pages.dev/","applicationCategory":"MultimediaApplication","operatingSystem":"Any (web browser)","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"description":"Free client-side browser video editor with auto-edit, captions, music library and MP4 export. Files are processed locally on the user's device and never uploaded."}
+</script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="./">
+    <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#00BFA5"/><path d="M9 23V9l7 8 7-8v14" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span>Cut<strong>Mint</strong></span>
+  </a>
+  <nav>
+    <a href="how-it-works/">How it works</a>
+    <a href="auto-edit/">Auto-Edit guide</a>
+    <a href="privacy/">Privacy</a>
+    <button id="btnNew" class="btn ghost" type="button">New project</button>
+  </nav>
+</header>
+
+<section class="hero">
+  <h1>Free video editor in your browser — <span class="accent">with Auto-Edit</span></h1>
+  <p class="sub">Drop in your clips — even 200 of them — and CutMint finds the best moments, cuts them to the beat of your music, and builds the edit for you. Then trim it by hand, add captions, and export an MP4.</p>
+  <div class="badges">
+    <span>✓ Free</span><span>✓ No watermark</span><span>✓ No sign-up</span><span>✓ Files never leave your device</span><span>✓ Nothing is uploaded</span>
+  </div>
+</section>
+
+<main class="editor" id="editor">
+  <!-- LEFT: media bin -->
+  <aside class="col bin-col">
+    <div class="card">
+      <h2>Media bin</h2>
+      <div class="dropzone" id="dropZone">
+        <p><b>Drop video, audio or image files here</b><br>or</p>
+        <label class="btn primary file-btn">Pick files<input type="file" id="filePick" multiple accept="video/*,audio/*,image/*" hidden></label>
+        <p class="hint">Up to 200 files. Everything is processed on your device.</p>
+      </div>
+      <div id="binList" class="bin-list"></div>
+    </div>
+    <div class="card">
+      <h2>Built-in music <span class="tag">free to use</span></h2>
+      <p class="hint">Licensed loops by Kevin MacLeod (CC BY 4.0) — credit is in the app and the <a href="LICENCES.md">licences file</a>. You can also use your own music.</p>
+      <div id="musicLib"></div>
+    </div>
+  </aside>
+
+  <!-- CENTRE: preview + timeline -->
+  <section class="col stage-col">
+    <div class="stage" id="stage">
+      <video id="vidB" playsinline preload="auto"></video>
+      <video id="vidA" playsinline preload="auto"></video>
+      <img id="stageImg" alt="" style="display:none">
+      <div id="textOverlay" class="overlay text-overlay" style="display:none"></div>
+      <div id="capOverlay" class="overlay cap-overlay" style="display:none"></div>
+      <div class="stage-empty" id="stageEmpty">Add clips to the timeline to preview your edit</div>
+    </div>
+    <div class="transport">
+      <button id="btnPlay" class="btn primary" type="button">▶ Play</button>
+      <span id="timeLabel" class="time-label">0:00.0 / 0:00.0</span>
+      <input type="range" id="seekBar" min="0" max="0" step="0.01" value="0">
+      <button id="btnSplit" class="btn" type="button" title="Split the clip at the playhead">✂ Split</button>
+      <button id="btnDelete" class="btn" type="button" title="Delete the selected item">Delete</button>
+    </div>
+    <div id="timelineRoot" class="timeline-root"></div>
+    <p class="hint tl-hint">Drag clips to reorder · drag edges to trim · click the ruler to jump · drag captions and text to move them.</p>
+  </section>
+
+  <!-- RIGHT: tools -->
+  <aside class="col tools-col">
+    <div class="card accent-card">
+      <h2>★ Auto-Edit</h2>
+      <p class="hint">CutMint analyses every video — the loud, moving, alive moments — finds the beat in your music, and builds the edit on the timeline. You can change everything afterwards.</p>
+      <label>Music
+        <select id="aeMusicSel"><option value="">No music</option></select>
+      </label>
+      <label>Target length
+        <select id="aeTargetSel">
+          <option value="30">Short — 30 seconds</option>
+          <option value="60" selected>Short — 60 seconds</option>
+          <option value="180">3 minutes</option>
+          <option value="full">Best of everything</option>
+        </select>
+      </label>
+      <button id="btnAutoEdit" class="btn primary big" type="button">✦ Build my edit</button>
+    </div>
+
+    <div class="card">
+      <h2>Silence remover</h2>
+      <p class="hint">One click cuts the silent, dead parts out of every clip on the timeline.</p>
+      <label>Keep padding (seconds) <input type="number" id="silPad" value="0.15" min="0" max="1" step="0.05"></label>
+      <button id="btnSilence" class="btn" type="button">Remove silence</button>
+      <p class="hint" id="silStatus"></p>
+    </div>
+
+    <div class="card">
+      <h2>Captions</h2>
+      <div class="row-btns">
+        <button id="capAdd" class="btn" type="button">+ At playhead</button>
+        <label class="btn file-btn">Import .srt<input type="file" id="capSrtImport" accept=".srt" hidden></label>
+        <button id="capSrtExport" class="btn" type="button">Export .srt</button>
+      </div>
+      <div id="capList" class="cap-list"></div>
+      <div class="cap-style">
+        <label>Size <input type="range" id="capSize" min="20" max="64" value="34"></label>
+        <label>Colour <input type="color" id="capColor" value="#FFFFFF"></label>
+        <label><input type="checkbox" id="capBg" checked> Background box</label>
+        <label>Position
+          <select id="capPos"><option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option></select>
+        </label>
+      </div>
+      <div class="speech-box">
+        <h3>Speech captions (beta)</h3>
+        <p class="hint">Your browser listens <b>through your microphone</b> while the chosen clip plays out loud, and writes captions from the speech. It cannot read files directly — play the clip through speakers, keep the room quiet, and expect to fix timings by dragging cues. Language support depends on your browser (Chrome works best; English, Urdu and more where supported).</p>
+        <label>Clip
+          <select id="spClipSel"><option value="">— pick a timeline clip —</option></select>
+        </label>
+        <label>Language
+          <select id="spLang">
+            <option value="en-US">English (US)</option>
+            <option value="en-GB">English (UK)</option>
+            <option value="ur-PK">Urdu (Pakistan)</option>
+            <option value="hi-IN">Hindi</option>
+            <option value="ar-SA">Arabic</option>
+            <option value="es-ES">Spanish</option>
+            <option value="fr-FR">French</option>
+          </select>
+        </label>
+        <button id="btnSpeech" class="btn" type="button">🎙 Start speech captions</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Text overlay</h2>
+      <button id="txtAdd" class="btn" type="button">+ Add title text at playhead</button>
+    </div>
+
+    <div class="card">
+      <h2>Selected item</h2>
+      <div id="inspector"><p class="hint">Click any clip, caption or text on the timeline to edit it here.</p></div>
+    </div>
+
+    <div class="card accent-card">
+      <h2>Export MP4</h2>
+      <label>Quality / shape
+        <select id="expPreset">
+          <option value="p720">HD 720p</option>
+          <option value="p1080">Full HD 1080p</option>
+          <option value="shorts">Shorts 9:16 (1080×1920)</option>
+        </select>
+      </label>
+      <label><input type="checkbox" id="expDuck" checked> Duck music under voices</label>
+      <label><input type="checkbox" id="expCaps" checked> Burn captions into the video</label>
+      <label>File name <input type="text" id="expName" value="cutmint-video.mp4"></label>
+      <button id="btnExport" class="btn primary big" type="button">Export MP4</button>
+      <div class="progress-wrap" id="expProgressWrap" style="display:none">
+        <div class="progress"><div class="bar" id="expBar"></div></div>
+        <p class="hint" id="expLabel"></p>
+        <button id="btnExpCancel" class="btn ghost" type="button">Cancel export</button>
+      </div>
+      <p class="hint">Rendering happens on your device — big projects on slow devices take a while. Keep this tab open.</p>
+    </div>
+  </aside>
+</main>
+
+<div class="status-bar" id="statusBar" role="status"></div>
+
+<section class="explainer">
+  <h2>How CutMint works</h2>
+  <div class="grid3">
+    <div><h3>1 · Drop your clips</h3><p>Up to 200 videos, songs and photos. They are read by your browser only — no server ever sees them. <a href="privacy/">How privacy works here</a>.</p></div>
+    <div><h3>2 · Auto-Edit or edit by hand</h3><p>Auto-Edit scores every moment for loudness, motion and silence, finds the beat in your music, and cuts on it. Or build the timeline yourself: trim, split, reorder, captions, text. <a href="auto-edit/">The Auto-Edit guide</a>.</p></div>
+    <div><h3>3 · Export MP4</h3><p>Your device renders the finished video — with captions burned in and music ducked under voices. No watermark, ever. <a href="how-it-works/">Full how-it-works</a>.</p></div>
+  </div>
+</section>
+
+<footer>
+  <p><b>CutMint</b> — a free browser video editor. Part of the WebMint family.</p>
+  <p>Built-in music: “Carefree”, “Chill Wave”, “Call to Adventure”, “Bit Quest”, “Airport Lounge”, “Cut and Run” by Kevin MacLeod (incompetech.com), licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Video engine: FFmpeg (LGPL/GPL) via FFmpeg.wasm. See <a href="LICENCES.md">LICENCES</a>.</p>
+  <p><a href="how-it-works/">How it works</a> · <a href="auto-edit/">Auto-Edit guide</a> · <a href="privacy/">Privacy</a></p>
+</footer>
+
+<!-- Auto-Edit progress modal -->
+<div class="modal-back" id="aeModal" style="display:none">
+  <div class="modal">
+    <h2>Auto-Edit is working…</h2>
+    <div class="progress"><div class="bar" id="aeBar"></div></div>
+    <div id="aeProgress" class="ae-progress"></div>
+    <div class="row-btns">
+      <button id="aeCancel" class="btn" type="button">Cancel</button>
+      <button id="aeClose" class="btn primary" type="button" style="display:none">See my edit</button>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="assets/js/app.js"></script>
+</body>
+</html>

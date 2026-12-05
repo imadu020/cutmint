@@ -1,0 +1,30 @@
+# CutMint
+
+Free client-side browser video editor with Auto-Edit. Static site for
+Cloudflare Pages (canonical https://cutmint.pages.dev). No server, no
+uploads — all processing happens on the user's device.
+
+## Layout
+- `index.html` — the editor app (the tool is the homepage)
+- `how-it-works/`, `auto-edit/`, `privacy/` — guide pages
+- `assets/js/core.js` — pure logic (loudness/silence, beats, segment
+  scoring + edit selection, SRT/ASS, silence-removal ranges, transitions)
+- `assets/js/ffargs.js` — pure FFmpeg argument builders (segments, join
+  with xfade, final pass with ducking + caption burn-in)
+- `assets/js/ffwrap.js` — lazy FFmpeg.wasm loader (pinned jsDelivr CDN)
+- `assets/js/analysis.js` — per-file loudness/silence/motion/beat analysis
+- `assets/js/preview.js` — dual-player preview with live transitions
+- `assets/js/timeline.js`, `bin.js`, `captions.js`, `autoedit.js`,
+  `export.js`, `app.js` — UI + orchestration
+- `assets/music/` — Kevin MacLeod CC BY loops (see LICENCES.md)
+
+## Tests
+- `npm test` — Node unit tests for the pure logic + argument builders.
+- `node tools/export-proof.mjs` — end-to-end render proof: generates test
+  media, builds an edit with the same selection logic, renders it with the
+  exact argument arrays the browser passes to FFmpeg.wasm (executed here by
+  the system ffmpeg), and verifies the output with ffprobe.
+
+## Notes
+- IndexNow key: `5ff7945d86b564226074a07fbfc12ff5` (file in repo root).
+- No GA/Adsterra tags yet — the registration chain runs after Pages go-live.

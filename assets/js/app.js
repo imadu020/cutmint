@@ -1,0 +1,311 @@
+/* CutMint app boot + wiring. */
+import { S, files, uid, changed, onChange, load, resetProject, mediaById, clipLen, clipStarts, timelineDuration, audioSpan } from './state.js';
+import { clamp, fmtTime } from './core.js';
+import { Preview } from './preview.js';
+import { Timeline, escapeHtml } from './timeline.js';
+import { addFiles, renderBin, BUILTIN_MUSIC } from './bin.js';
+import { renderCaptionsPanel, wireCaptionsPanel, startSpeechCaptions, speechAvailable } from './captions.js';
+import { runAutoEdit, removeSilence, TARGETS } from './autoedit.js';
+import { runExport } from './export.js';
+import * as ffw from './ffwrap.js';
+
+const $ = (s) => document.querySelector(s);
+const statusEl = $('#statusBar');
+let statusTimer = null;
+export function status(msg) {
+  statusEl.textContent = msg;
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => { statusEl.textContent = ''; }, 9000);
+}
+
+/* ---------- preview + timeline ---------- */
+const preview = new Preview({
+  videoA: $('#vidA'), videoB: $('#vidB'), img: $('#stageImg'),
+  caption: $('#capOverlay'), text: $('#textOverlay'), music: document.createElement('audio')
+}, (t, playing) => {
+  S.playhead = t;
+  timeline.setPlayhead(t);
+  $('#timeLabel').textContent = fmtTime(t) + ' / ' + fmtTime(timelineDuration());
+  const sb = $('#seekBar');
+  sb.max = Math.max(0, timelineDuration());
+  if (document.activeElement !== sb) sb.value = t;
+  $('#btnPlay').textContent = playing ? '⏸ Pause' : '▶ Play';
+  $('#stageEmpty').style.display = S.clips.length ? 'none' : 'flex';
+});
+const timeline = new Timeline($('#timelineRoot'), preview);
+
+$('#btnPlay').addEventListener('click', () => { preview.playing ? preview.pause() : preview.play(); });
+$('#seekBar').addEventListener('input', (e) => preview.seek(+e.target.value));
+window.addEventListener('keydown', (e) => {
+  if (e.target.matches('input,textarea,select')) return;
+  if (e.code === 'Space') { e.preventDefault(); preview.playing ? preview.pause() : preview.play(); }
+  if (e.key === 'Delete' || e.key === 'Backspace') deleteSelected();
+});
+
+/* ---------- bin ---------- */
+const binRoot = document.querySelector('.bin-col');
+$('#filePick').addEventListener('change', async (e) => { await addFiles(e.target.files, status); e.target.value = ''; });
+for (const ev of ['dragover', 'dragleave', 'drop']) {
+  window.addEventListener(ev, (e) => {
+    e.preventDefault();
+    $('#dropZone').classList.toggle('drag', ev === 'dragover');
+    if (ev === 'drop' && e.dataTransfer.files.length) addFiles(e.dataTransfer.files, status);
+  });
+}
+
+/* ---------- edit actions ---------- */
+function deleteSelected() {
+  const sel = S.selected;
+  if (!sel) return;
+  if (sel.type === 'clip') S.clips = S.clips.filter(c => c.id !== sel.id);
+  else if (sel.type === 'audio') S.audioClips = S.audioClips.filter(a => a.id !== sel.id);
+  else if (sel.type === 'caption') S.captions = S.captions.filter(c => c.id !== sel.id);
+  else if (sel.type === 'text') S.texts = S.texts.filter(x => x.id !== sel.id);
+  S.selected = null;
+  changed();
+}
+$('#btnDelete').addEventListener('click', deleteSelected);
+$('#btnSplit').addEventListener('click', () => {
+  const t = preview.t;
+  const starts = clipStarts();
+  const i = S.clips.findIndex((c, j) => t > starts[j] + 0.05 && t < starts[j] + clipLen(c) - 0.05);
+  if (i < 0) { status('Put the playhead inside a clip to split it.'); return; }
+  const c = S.clips[i];
+  const cutSrc = c.in + (t - starts[i]) * (c.speed || 1);
+  const second = { ...c, id: uid('c'), in: Math.round(cutSrc * 1000) / 1000 };
+  c.out = Math.round(cutSrc * 1000) / 1000;
+  const origTransition = c.transitionOut;
+  c.transitionOut = 'none';
+  second.transitionOut = origTransition;
+  S.clips.splice(i + 1, 0, second);
+  S.selected = { type: 'clip', id: second.id };
+  changed();
+  status('Clip split at ' + fmtTime(t) + '.');
+});
+
+/* ---------- captions / text ---------- */
+wireCaptionsPanel(document.querySelector('.tools-col'), preview, status);
+$('#txtAdd').addEventListener('click', () => {
+  const t = preview.t;
+  const x = { id: uid('x'), start: Math.round(t * 10) / 10, end: Math.round((t + 3) * 10) / 10, text: 'Your title', pos: 'middle', size: 46, color: '#FFFFFF' };
+  S.texts.push(x);
+  S.selected = { type: 'text', id: x.id };
+  changed();
+});
+
+/* ---------- speech captions ---------- */
+let speech = null;
+$('#btnSpeech').addEventListener('click', () => {
+  if (speech) { speech.stop(); speech = null; $('#btnSpeech').textContent = '🎙 Start speech captions'; return; }
+  const clipId = $('#spClipSel').value;
+  if (!clipId) { status('Pick a timeline clip for speech captions first.'); return; }
+  speech = startSpeechCaptions({
+    clipId, lang: $('#spLang').value, preview, status,
+    onState: (on) => { $('#btnSpeech').textContent = on ? '⏹ Stop speech captions' : '🎙 Start speech captions'; if (!on) speech = null; }
+  });
+  if (!speech) return;
+  $('#btnSpeech').textContent = '⏹ Stop speech captions';
+});
+if (!speechAvailable()) {
+  $('#btnSpeech').disabled = true;
+  $('#btnSpeech').textContent = '🎙 Not supported in this browser';
+}
+
+/* ---------- auto-edit ---------- */
+function refreshAeMusic() {
+  const sel = $('#aeMusicSel');
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">No music</option>' +
+    S.media.filter(m => m.kind === 'audio').map(m => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join('') +
+    '<optgroup label="Built-in library">' + BUILTIN_MUSIC.map((t, i) => `<option value="builtin:${i}">${escapeHtml(t.name)}</option>`).join('') + '</optgroup>';
+  sel.value = cur;
+}
+$('#btnAutoEdit').addEventListener('click', async () => {
+  if (!S.media.some(m => m.kind === 'video')) { status('Add at least one video to the bin first.'); return; }
+  let musicId = $('#aeMusicSel').value || '';
+  if (musicId.startsWith('builtin:')) {
+    const track = BUILTIN_MUSIC[+musicId.slice(8)];
+    const { addBuiltinMusic } = await import('./bin.js');
+    musicId = addBuiltinMusic(track);
+  }
+  const target = TARGETS.find(t => t.id === $('#aeTargetSel').value) || TARGETS[1];
+  const modal = $('#aeModal');
+  modal.style.display = 'flex';
+  $('#aeClose').style.display = 'none';
+  $('#aeBar').style.width = '0%';
+  const ok = await runAutoEdit({ musicId, targetSec: target.sec, modal, status }).catch(e => { status('Auto-Edit hit a problem: ' + e.message); return false; });
+  if (ok) { $('#aeClose').style.display = 'inline-block'; preview.seek(0); }
+  else modal.style.display = 'none';
+});
+$('#aeClose').addEventListener('click', () => { $('#aeModal').style.display = 'none'; });
+
+/* ---------- silence remover ---------- */
+$('#btnSilence').addEventListener('click', async () => {
+  if (!S.clips.length) { status('The timeline is empty.'); return; }
+  const pad = clamp(parseFloat($('#silPad').value) || 0.15, 0, 1);
+  $('#btnSilence').disabled = true;
+  try {
+    await removeSilence({ padding: pad, status, onProgress: (m) => { $('#silStatus').textContent = m; } });
+  } catch (e) { status('Silence remover hit a problem: ' + e.message); }
+  $('#silStatus').textContent = '';
+  $('#btnSilence').disabled = false;
+});
+
+/* ---------- export ---------- */
+let exporting = false;
+$('#btnExport').addEventListener('click', async () => {
+  if (exporting) return;
+  if (!S.clips.length) { status('Add clips to the timeline before exporting.'); return; }
+  exporting = true;
+  const wrap = $('#expProgressWrap');
+  wrap.style.display = 'block';
+  $('#btnExport').disabled = true;
+  try {
+    const res = await runExport({
+      preset: $('#expPreset').value,
+      burnCaptions: $('#expCaps').checked,
+      duck: $('#expDuck').checked,
+      filename: $('#expName').value.trim() || 'cutmint-video.mp4',
+      ui: { progress: (f, label) => { $('#expBar').style.width = Math.round(f * 100) + '%'; $('#expLabel').textContent = label; } }
+    });
+    status(`Exported ${res.duration.toFixed(1)}s MP4 (${(res.size / 1048576).toFixed(1)} MB)${res.usedAss ? ' with captions burned in' : ''}.`);
+  } catch (e) {
+    status(e.message === 'cancelled' ? 'Export cancelled.' : 'Export failed: ' + e.message);
+    $('#expLabel').textContent = '';
+  }
+  $('#btnExport').disabled = false;
+  exporting = false;
+});
+$('#btnExpCancel').addEventListener('click', () => ffw.cancelCurrent());
+
+/* ---------- new project ---------- */
+$('#btnNew').addEventListener('click', () => {
+  if (confirm('Start a new project? The current edit will be cleared (your files stay on your device).')) {
+    preview.pause(); resetProject(); preview.seek(0);
+    status('New project started.');
+  }
+});
+
+/* ---------- inspector ---------- */
+function num(v, d = 2) { return Math.round(v * 100) / 100; }
+function renderInspector() {
+  const el = $('#inspector');
+  const sel = S.selected;
+  if (!sel) { el.innerHTML = '<p class="hint">Click any clip, caption or text on the timeline to edit it here.</p>'; return; }
+  const bind = (id, ev, fn) => { const n = el.querySelector('#' + id); if (n) n.addEventListener(ev, fn); };
+  if (sel.type === 'clip') {
+    const c = S.clips.find(x => x.id === sel.id);
+    if (!c) { el.innerHTML = ''; return; }
+    const m = mediaById(c.mediaId);
+    el.innerHTML = `<p><b>${escapeHtml(m ? m.name : 'missing file')}</b></p>
+      <div class="insp-grid">
+      <label>Start (s)<input type="number" id="iIn" step="0.1" value="${num(c.in)}"></label>
+      <label>End (s)<input type="number" id="iOut" step="0.1" value="${num(c.out)}"></label>
+      <label>Volume<input type="range" id="iVol" min="0" max="1" step="0.05" value="${c.volume}"></label>
+      <label>Speed
+        <select id="iSpeed">${[0.5, 0.75, 1, 1.25, 1.5, 2].map(s => `<option value="${s}"${s === (c.speed || 1) ? ' selected' : ''}>${s}×</option>`).join('')}</select></label>
+      <label>Transition out
+        <select id="iTrans">
+          <option value="none"${c.transitionOut === 'none' ? ' selected' : ''}>Cut (none)</option>
+          <option value="fade"${c.transitionOut === 'fade' ? ' selected' : ''}>Crossfade</option>
+          <option value="black"${c.transitionOut === 'black' ? ' selected' : ''}>Dip to black</option>
+        </select></label>
+      <label>Transition (s)<input type="number" id="iTransDur" step="0.1" min="0.1" max="2" value="${c.transitionDur || 0.5}"></label>
+      </div>
+      <label><input type="checkbox" id="iMute"${c.muted ? ' checked' : ''}> Mute clip audio</label>
+      <button class="btn" id="iDel" type="button">Delete clip</button>`;
+    bind('iIn', 'change', e => { c.in = clamp(+e.target.value || 0, 0, c.out - 0.2); changed(); });
+    bind('iOut', 'change', e => { const max = m && m.kind !== 'image' ? m.dur : c.in + 3600; c.out = clamp(+e.target.value || 0, c.in + 0.2, max); changed(); });
+    bind('iVol', 'input', e => { c.volume = +e.target.value; preview.render(preview.t); changed(); });
+    bind('iMute', 'change', e => { c.muted = e.target.checked; changed(); });
+    bind('iSpeed', 'change', e => { c.speed = +e.target.value; changed(); });
+    bind('iTrans', 'change', e => { c.transitionOut = e.target.value; changed(); });
+    bind('iTransDur', 'change', e => { c.transitionDur = clamp(+e.target.value || 0.5, 0.1, 2); changed(); });
+    bind('iDel', 'click', deleteSelected);
+  } else if (sel.type === 'audio') {
+    const a = S.audioClips.find(x => x.id === sel.id);
+    if (!a) { el.innerHTML = ''; return; }
+    const m = mediaById(a.mediaId);
+    el.innerHTML = `<p><b>♪ ${escapeHtml(m ? m.name : 'missing')}</b></p>
+      <div class="insp-grid">
+      <label>Starts at (s)<input type="number" id="iStart" step="0.5" value="${num(a.start)}"></label>
+      <label>Length (s)<input type="number" id="iSpan" step="0.5" value="${num(audioSpan(a))}"></label>
+      <label>Volume<input type="range" id="iVol" min="0" max="1" step="0.05" value="${a.volume}"></label>
+      </div>
+      <label><input type="checkbox" id="iLoop"${a.loop ? ' checked' : ''}> Loop to fill its length</label>
+      <button class="btn" id="iDel" type="button">Delete music</button>`;
+    bind('iStart', 'change', e => { a.start = Math.max(0, +e.target.value || 0); changed(); });
+    bind('iSpan', 'change', e => { a.span = clamp(+e.target.value || 1, 0.3, a.loop ? 3600 : (a.out - a.in)); changed(); });
+    bind('iVol', 'input', e => { a.volume = +e.target.value; preview.render(preview.t); changed(); });
+    bind('iLoop', 'change', e => { a.loop = e.target.checked; changed(); });
+    bind('iDel', 'click', deleteSelected);
+  } else if (sel.type === 'caption') {
+    const c = S.captions.find(x => x.id === sel.id);
+    if (!c) { el.innerHTML = ''; return; }
+    el.innerHTML = `<label>Caption text<textarea id="iText">${escapeHtml(c.text)}</textarea></label>
+      <div class="insp-grid">
+      <label>Start (s)<input type="number" id="iStart" step="0.1" value="${num(c.start)}"></label>
+      <label>End (s)<input type="number" id="iEnd" step="0.1" value="${num(c.end)}"></label></div>
+      <button class="btn" id="iDel" type="button">Delete caption</button>`;
+    bind('iText', 'change', e => { c.text = e.target.value; changed(); });
+    bind('iStart', 'change', e => { c.start = Math.max(0, +e.target.value || 0); S.captions.sort((a, b) => a.start - b.start); changed(); });
+    bind('iEnd', 'change', e => { c.end = Math.max(c.start + 0.3, +e.target.value || 0); changed(); });
+    bind('iDel', 'click', deleteSelected);
+  } else if (sel.type === 'text') {
+    const x = S.texts.find(v => v.id === sel.id);
+    if (!x) { el.innerHTML = ''; return; }
+    el.innerHTML = `<label>Text<textarea id="iText">${escapeHtml(x.text)}</textarea></label>
+      <div class="insp-grid">
+      <label>Start (s)<input type="number" id="iStart" step="0.1" value="${num(x.start)}"></label>
+      <label>End (s)<input type="number" id="iEnd" step="0.1" value="${num(x.end)}"></label>
+      <label>Position
+        <select id="iPos">${['top', 'middle', 'bottom'].map(p => `<option value="${p}"${x.pos === p ? ' selected' : ''}>${p}</option>`).join('')}</select></label>
+      <label>Size<input type="range" id="iSize" min="24" max="90" value="${x.size}"></label>
+      <label>Colour<input type="color" id="iColor" value="${x.color}"></label>
+      </div>
+      <button class="btn" id="iDel" type="button">Delete text</button>`;
+    bind('iText', 'change', e => { x.text = e.target.value; changed(); });
+    bind('iStart', 'change', e => { x.start = Math.max(0, +e.target.value || 0); changed(); });
+    bind('iEnd', 'change', e => { x.end = Math.max(x.start + 0.3, +e.target.value || 0); changed(); });
+    bind('iPos', 'change', e => { x.pos = e.target.value; changed(); });
+    bind('iSize', 'input', e => { x.size = +e.target.value; preview.render(preview.t); changed(); });
+    bind('iColor', 'input', e => { x.color = e.target.value; preview.render(preview.t); changed(); });
+    bind('iDel', 'click', deleteSelected);
+  }
+}
+
+/* ---------- speech clip picker ---------- */
+function refreshSpeechClips() {
+  const sel = $('#spClipSel');
+  const starts = clipStarts();
+  sel.innerHTML = '<option value="">— pick a timeline clip —</option>' + S.clips.map((c, i) => {
+    const m = mediaById(c.mediaId);
+    return `<option value="${c.id}">Clip ${i + 1} — ${escapeHtml(m ? m.name : '?')} (${fmtTime(starts[i])})</option>`;
+  }).join('');
+}
+
+/* ---------- render loop ---------- */
+function renderAll() {
+  const ae = document.activeElement;
+  renderBin(binRoot, status);
+  timeline.render();
+  if (!$('#inspector').contains(ae)) renderInspector();
+  const capCard = $('#capList');
+  if (capCard && !capCard.closest('.card').contains(ae)) renderCaptionsPanel(document.querySelector('.tools-col'), preview, status);
+  refreshAeMusic();
+  refreshSpeechClips();
+  $('#stageEmpty').style.display = S.clips.length ? 'none' : 'flex';
+  $('#seekBar').max = Math.max(0, timelineDuration());
+  preview.render(preview.t);
+}
+onChange(renderAll);
+
+/* ---------- boot ---------- */
+const restored = load();
+renderAll();
+preview.seek(0);
+if (restored && S.media.some(m => m.missing)) {
+  status('Project restored. Some files need re-linking (red items in the bin) — browsers cannot keep your files between visits, only the project structure.');
+} else if (restored) {
+  status('Project restored from your last session on this device.');
+}

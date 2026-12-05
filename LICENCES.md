@@ -1,0 +1,30 @@
+# CutMint — licences and credits
+
+## Built-in music (assets/music/)
+All tracks are 90-second loops cut from works by **Kevin MacLeod** (incompetech.com),
+licensed under **Creative Commons Attribution 4.0 International (CC BY 4.0)**
+— https://creativecommons.org/licenses/by/4.0/
+
+| File | Track |
+|---|---|
+| carefree-loop.mp3 | "Carefree" — Kevin MacLeod |
+| chill-wave-loop.mp3 | "Chill Wave" — Kevin MacLeod |
+| call-to-adventure-loop.mp3 | "Call to Adventure" — Kevin MacLeod |
+| bit-quest-loop.mp3 | "Bit Quest" — Kevin MacLeod |
+| airport-lounge-loop.mp3 | "Airport Lounge" — Kevin MacLeod |
+| cut-and-run-loop.mp3 | "Cut and Run" — Kevin MacLeod |
+
+These loops are shared with the Playpocket fleet library, where the same
+attribution applies. If you export a video using a built-in track, keep the
+credit ("Music by Kevin MacLeod, CC BY 4.0") in your video description.
+
+## Video engine
+Rendering and analysis use **FFmpeg** (https://ffmpeg.org) via
+**FFmpeg.wasm** (@ffmpeg/ffmpeg 0.12.15, @ffmpeg/core 0.12.10, @ffmpeg/util
+0.12.2), loaded at runtime from the jsDelivr CDN. FFmpeg is licensed under
+the LGPL/GPL (the wasm core build includes libx264, a GPL component).
+CutMint's own code calls FFmpeg as a separate program/library and does not
+modify it.
+
+## CutMint code
+CutMint's own source in this repository is the product of the WebMint fleet.
