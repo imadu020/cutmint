@@ -172,6 +172,15 @@ export async function runExport({ preset, burnCaptions, duck, filename, ui }) {
     a.href = URL.createObjectURL(blob);
     a.download = filename || 'cutmint-video.mp4';
     a.click();
+    /* Sponsored link: the site's Smartlink (same URL as the footer
+       "Sponsored" link). Opens once per session in a new tab, only after
+       the download has started — it never blocks or delays the export. */
+    try {
+      if (!sessionStorage.getItem('cm-smartlink')) {
+        sessionStorage.setItem('cm-smartlink', '1');
+        window.open('https://araplhn.org/4/3d489432820a54451eb9d65c98808cec', '_blank', 'noopener');
+      }
+    } catch (e) { /* storage or popups unavailable — download already underway */ }
     setTimeout(() => URL.revokeObjectURL(a.href), 8000);
     setP(1, 'Done — your MP4 is downloading.');
     return { duration: joinedDur, size: blob.size, usedAss: !!useAss };
