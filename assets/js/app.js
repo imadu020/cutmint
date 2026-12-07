@@ -1,5 +1,5 @@
 /* CutMint app boot + wiring. */
-import { S, files, uid, changed, onChange, load, resetProject, mediaById, clipLen, clipStarts, timelineDuration, audioSpan } from './state.js';
+import { S, files, uid, changed, onChange, load, resetProject, mediaById, clipLen, clipStarts, timelineDuration, audioSpan, listSavedProjects, openProject, deleteSavedProject } from './state.js';
 import { clamp, fmtTime } from './core.js';
 import { Preview } from './preview.js';
 import { Timeline, escapeHtml } from './timeline.js';
@@ -180,11 +180,63 @@ $('#btnExpCancel').addEventListener('click', () => ffw.cancelCurrent());
 
 /* ---------- new project ---------- */
 $('#btnNew').addEventListener('click', () => {
-  if (confirm('Start a new project? The current edit will be cleared (your files stay on your device).')) {
+  if (confirm('Start a new project? Your current edit stays saved under My Projects on this device — you can resume it any time.')) {
     preview.pause(); resetProject(); preview.seek(0);
-    status('New project started.');
+    status('New project started. Your previous edit is still saved under My Projects on this device.');
   }
 });
+
+/* ---------- saved projects (this device only) ---------- */
+$('#projName').addEventListener('change', (e) => {
+  S.name = e.target.value.trim() || 'Untitled project';
+  changed();
+  status('Project renamed to “' + S.name + '”.');
+});
+function renderProjects() {
+  const card = $('#projectsCard');
+  if (!card) return;
+  const nameInput = $('#projName');
+  if (document.activeElement !== nameInput) nameInput.value = S.name;
+  const { activeId, projects } = listSavedProjects();
+  const mine = projects.find(p => p.id === activeId);
+  $('#projSavedNote').textContent = mine
+    ? 'Auto-saved on this device · last saved ' + new Date(mine.savedAt).toLocaleString()
+    : 'Auto-saves on this device as you work.';
+  const list = $('#projList');
+  list.innerHTML = projects.map(p => {
+    const bits = [];
+    if (p.clipCount) bits.push(p.clipCount + ' clip' + (p.clipCount > 1 ? 's' : ''));
+    if (p.captionCount) bits.push(p.captionCount + ' caption' + (p.captionCount > 1 ? 's' : ''));
+    if (p.fileCount) bits.push(p.fileCount + ' file' + (p.fileCount > 1 ? 's' : '') + ' to re-select');
+    return `<div class="proj-item${p.id === activeId ? ' active' : ''}" data-id="${p.id}">
+      <b>${escapeHtml(p.name)}</b>
+      <span>${p.savedAt ? 'Saved ' + escapeHtml(new Date(p.savedAt).toLocaleString()) : ''}${bits.length ? ' · ' + escapeHtml(bits.join(' · ')) : ' · empty project'}</span>
+      ${p.fileNames.length ? `<span>Files: ${escapeHtml(p.fileNames.slice(0, 3).join(', '))}${p.fileNames.length > 3 ? ' +' + (p.fileNames.length - 3) + ' more' : ''}</span>` : ''}
+      <div class="proj-actions">
+        ${p.id === activeId ? '<button type="button" disabled>Open now</button>' : `<button type="button" data-act="open">Resume</button>`}
+        <button type="button" data-act="del">Delete</button>
+      </div></div>`;
+  }).join('') || '<p class="bin-empty">No saved projects yet — your current edit will appear here as you work.</p>';
+  list.querySelectorAll('.proj-item').forEach(item => {
+    const id = item.dataset.id;
+    item.querySelectorAll('button[data-act]').forEach(btn => btn.addEventListener('click', () => {
+      if (btn.dataset.act === 'open') {
+        preview.pause();
+        if (openProject(id)) {
+          preview.seek(0);
+          status(S.media.some(m => m.missing)
+            ? 'Project resumed. Its files are not stored on this device — re-select them in the media bin (red items, matched by name and size) and the edit is back in full.'
+            : 'Project resumed from this device.');
+        }
+      } else if (btn.dataset.act === 'del') {
+        const p = listSavedProjects().projects.find(x => x.id === id);
+        if (confirm('Delete the saved project “' + (p ? p.name : '') + '” from this device? This cannot be undone.')) {
+          if (deleteSavedProject(id)) { preview.seek(0); status('Saved project deleted from this device.'); }
+        }
+      }
+    }));
+  });
+}
 
 /* ---------- inspector ---------- */
 function num(v, d = 2) { return Math.round(v * 100) / 100; }
@@ -288,6 +340,8 @@ function refreshSpeechClips() {
 function renderAll() {
   const ae = document.activeElement;
   renderBin(binRoot, status);
+  const projCard = $('#projectsCard');
+  if (projCard && !projCard.contains(ae)) renderProjects();
   timeline.render();
   if (!$('#inspector').contains(ae)) renderInspector();
   const capCard = $('#capList');

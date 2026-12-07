@@ -170,5 +170,9 @@ test('transitions: crossfade overlap shortens EDL, dip does not', () => {
 const { default: ffargsTests } = await import('./ffargs-tests.mjs');
 ffargsTests(test, near);
 
+/* --- saved projects (store logic) --- */
+const { default: projectsTests } = await import('./projects-tests.mjs');
+projectsTests(test, near);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

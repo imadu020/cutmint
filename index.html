@@ -46,10 +46,10 @@ gtag('config', 'G-6K6K2BD7PW');
 </header>
 
 <section class="hero">
-  <h1>Free video editor in your browser — <span class="accent">with Auto-Edit</span></h1>
-  <p class="sub">Drop in your clips — even 200 of them — and CutMint finds the best moments, cuts them to the beat of your music, and builds the edit for you. Then trim it by hand, add captions, and export an MP4.</p>
+  <h1>Turn your clips into a finished video — <span class="accent">free, in your browser</span></h1>
+  <p class="sub">Drop in your clips — even 200 of them — and CutMint finds the best moments, cuts them to the beat of your music, and builds the edit for you. Then trim it by hand, add captions, and export an MP4. Your work auto-saves as a project on this device, so you can close the tab and finish later.</p>
   <div class="badges">
-    <span>✓ Free</span><span>✓ No watermark</span><span>✓ No sign-up</span><span>✓ Files never leave your device</span><span>✓ Nothing is uploaded</span>
+    <span>✓ Free</span><span>✓ No watermark</span><span>✓ No sign-up</span><span>✓ Files never leave your device</span><span>✓ Nothing is uploaded</span><span>✓ Projects saved on this device</span>
   </div>
 </section>
 
@@ -69,6 +69,13 @@ gtag('config', 'G-6K6K2BD7PW');
       <h2>Built-in music <span class="tag">free to use</span></h2>
       <p class="hint">Licensed loops by Kevin MacLeod (CC BY 4.0) — credit is in the app and the <a href="LICENCES.md">licences file</a>. You can also use your own music.</p>
       <div id="musicLib"></div>
+    </div>
+    <div class="card" id="projectsCard">
+      <h2>My Projects <span class="tag">this device only</span></h2>
+      <p class="hint">Your edit auto-saves here as you work — source file names, trim points, captions and settings — in this browser, on this device only. Nothing is uploaded and there is no account. Your video files themselves are <b>not</b> stored (browsers cannot keep them), so when you reopen a project you will be asked to pick the same files again; they are matched by name and size, and your edit comes straight back.</p>
+      <label>Project name <input type="text" id="projName" maxlength="80"></label>
+      <p class="hint" id="projSavedNote"></p>
+      <div id="projList" class="proj-list"></div>
     </div>
   </aside>
 
@@ -199,6 +206,7 @@ gtag('config', 'G-6K6K2BD7PW');
     <div><h3>2 · Auto-Edit or edit by hand</h3><p>Auto-Edit scores every moment for loudness, motion and silence, finds the beat in your music, and cuts on it. Or build the timeline yourself: trim, split, reorder, captions, text. <a href="auto-edit/">The Auto-Edit guide</a>.</p></div>
     <div><h3>3 · Export MP4</h3><p>Your device renders the finished video — with captions burned in and music ducked under voices. No watermark, ever. <a href="how-it-works/">Full how-it-works</a>.</p></div>
   </div>
+  <p><b>Not finished? Just close the tab.</b> Your project — every trim, caption and setting — auto-saves in this browser on this device. Come back any time, pick it from <b>My Projects</b> next to the media bin, re-select your files when asked (they are never stored or uploaded), and carry on exactly where you left off.</p>
 </section>
 
 <section class="fleet-dir" id="all-our-websites">

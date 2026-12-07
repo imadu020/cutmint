@@ -1,8 +1,11 @@
 /* CutMint project state + autosave.
    Media FILES live only in memory (Map below) — browsers cannot persist
-   File objects across reloads, so the saved project keeps metadata and
-   asks the user to re-link files (matched by name + size). */
+   File objects across reloads, so saved projects keep the edit state and
+   file metadata only, and ask the user to re-select the files (matched
+   by name + size) when a project is reopened. Projects are saved in this
+   browser, on this device only — see projects.js for the store logic. */
 import { transitionOverlap } from './core.js';
+import { PROJECTS_KEY, LEGACY_KEY, emptyStore, parseStore, serializeStore, findProject, upsertProject, removeProject, listSummaries, migrateLegacy } from './projects.js';
 
 let seq = 1;
 export const uid = (p) => p + '_' + (seq++) + '_' + Math.random().toString(36).slice(2, 7);
@@ -19,7 +22,8 @@ export const S = {
   duckMusic: true,
   selected: null,   // {type:'clip'|'audio'|'caption'|'text'|'media', id}
   playhead: 0,
-  name: 'Untitled project'
+  name: 'Untitled project',
+  projectId: null   // id of this edit in the saved-projects store
 };
 
 const listeners = new Set();
@@ -58,35 +62,111 @@ export function clipAtTime(t) {
   return null;
 }
 
-const KEY = 'cutmint-project-v1';
+/* ---------- saved projects (this browser, this device only) ---------- */
+let store = null;
+function loadStore() {
+  if (store) return store;
+  try { store = parseStore(localStorage.getItem(PROJECTS_KEY)); }
+  catch (e) { store = emptyStore(); }
+  // One-off migration of the old single-project save.
+  if (!store.projects.length) {
+    try {
+      const legacy = migrateLegacy(localStorage.getItem(LEGACY_KEY));
+      if (legacy) {
+        const id = uid('p');
+        upsertProject(store, { id, name: legacy.name || 'Untitled project', data: legacy, now: Date.now() });
+        persistStore();
+        localStorage.removeItem(LEGACY_KEY);
+      }
+    } catch (e) { /* migration is best-effort */ }
+  }
+  return store;
+}
+function persistStore() {
+  try { localStorage.setItem(PROJECTS_KEY, serializeStore(store)); } catch (e) { /* storage full/blocked */ }
+}
+
+/* The serialisable edit state — the editor's own terms: source file
+   metadata, timeline clips with trim points, audio clips, captions,
+   text overlays and settings. Analysis is session-only and excluded. */
+export function snapshot() {
+  return {
+    media: S.media.map(({ analysis, ...m }) => m),
+    clips: S.clips, audioClips: S.audioClips, captions: S.captions, texts: S.texts,
+    capStyle: S.capStyle, duckMusic: S.duckMusic, name: S.name
+  };
+}
+function applyData(d) {
+  S.media = (d.media || []).map(m => ({ ...m, missing: !m.builtin && !files.has(m.id) }));
+  S.clips = d.clips || []; S.audioClips = d.audioClips || [];
+  S.captions = d.captions || []; S.texts = d.texts || [];
+  S.capStyle = d.capStyle || { size: 34, color: '#FFFFFF', bg: true, position: 'bottom' };
+  S.duckMusic = d.duckMusic !== false;
+  S.name = d.name || 'Untitled project';
+  S.selected = null;
+  S.playhead = 0;
+}
+
 export function save() {
-  try {
-    const data = {
-      media: S.media.map(({ analysis, ...m }) => m), // analysis is session-only; re-run on demand
-      clips: S.clips, audioClips: S.audioClips, captions: S.captions, texts: S.texts,
-      capStyle: S.capStyle, duckMusic: S.duckMusic, name: S.name
-    };
-    localStorage.setItem(KEY, JSON.stringify(data));
-  } catch (e) { /* storage full/blocked — project still lives in memory */ }
+  const st = loadStore();
+  if (!S.projectId) S.projectId = uid('p');
+  upsertProject(st, { id: S.projectId, name: S.name, data: snapshot(), now: Date.now() });
+  persistStore();
 }
 export function load() {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return false;
-    const d = JSON.parse(raw);
-    S.media = (d.media || []).map(m => ({ ...m, missing: !m.builtin && !files.has(m.id) }));
-    S.clips = d.clips || []; S.audioClips = d.audioClips || [];
-    S.captions = d.captions || []; S.texts = d.texts || [];
-    S.capStyle = d.capStyle || S.capStyle;
-    S.duckMusic = d.duckMusic !== false;
-    S.name = d.name || S.name;
-    return true;
-  } catch (e) { return false; }
+  const st = loadStore();
+  if (!st.projects.length) return false;
+  const active = findProject(st, st.activeId) || st.projects[0];
+  S.projectId = active.id;
+  applyData(active.data);
+  return true;
+}
+export function listSavedProjects() {
+  const st = loadStore();
+  return { activeId: S.projectId || st.activeId, projects: listSummaries(st) };
+}
+/* Resume a saved project. In-memory file handles cannot survive, so the
+   caller re-selects files afterwards; non-built-in media arrive marked
+   missing until re-linked by name + size. */
+export function openProject(id) {
+  const st = loadStore();
+  const p = findProject(st, id);
+  if (!p) return false;
+  for (const [, f] of files) if (f.url) URL.revokeObjectURL(f.url);
+  files.clear();
+  S.projectId = p.id;
+  st.activeId = p.id;
+  applyData(p.data);
+  persistStore();
+  changed();
+  return true;
+}
+export function deleteSavedProject(id) {
+  const st = loadStore();
+  if (!removeProject(st, id)) return false;
+  persistStore();
+  if (id === S.projectId) {
+    // The open edit was deleted: fall back to the newest remaining
+    // project, or a fresh empty one.
+    for (const [, f] of files) if (f.url) URL.revokeObjectURL(f.url);
+    files.clear();
+    if (st.projects.length) {
+      S.projectId = st.projects[0].id;
+      applyData(st.projects[0].data);
+    } else {
+      S.projectId = uid('p');
+      applyData({});
+    }
+  }
+  changed();
+  return true;
 }
 export function resetProject() {
   for (const [, f] of files) if (f.url) URL.revokeObjectURL(f.url);
   files.clear();
+  // The previous edit stays in My Projects (it auto-saved as you worked);
+  // this just starts a fresh, empty project alongside it.
+  S.projectId = uid('p');
   Object.assign(S, { media: [], clips: [], audioClips: [], captions: [], texts: [], selected: null, playhead: 0, name: 'Untitled project' });
-  localStorage.removeItem(KEY);
   changed();
 }
