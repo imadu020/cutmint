@@ -1,7 +1,7 @@
 /* CutMint captions: list + SRT import/export + style controls +
    speech-recognition auto-captions (Web Speech API). */
 import { S, uid, changed, clipStarts, clipLen } from './state.js';
-import { parseSrt, toSrt, clamp, fmtClock } from './core.js';
+import { parseSrt, toSrt, clamp, fmtClock, applyCaptionPreset } from './core.js';
 import { escapeHtml } from './timeline.js';
 
 export function renderCaptionsPanel(root, preview, status) {
@@ -17,8 +17,10 @@ export function renderCaptionsPanel(root, preview, status) {
 
   const st = S.capStyle;
   const size = root.querySelector('#capSize'), color = root.querySelector('#capColor'),
-        bg = root.querySelector('#capBg'), pos = root.querySelector('#capPos');
+        bg = root.querySelector('#capBg'), pos = root.querySelector('#capPos'),
+        preset = root.querySelector('#capPreset');
   if (size) { size.value = st.size; color.value = st.color; bg.checked = !!st.bg; pos.value = st.position; }
+  if (preset) preset.value = st.preset || '';
 }
 
 export function wireCaptionsPanel(root, preview, status) {
@@ -28,6 +30,12 @@ export function wireCaptionsPanel(root, preview, status) {
   root.querySelector('#capColor').addEventListener('input', e => { st.color = e.target.value; upd(); });
   root.querySelector('#capBg').addEventListener('change', e => { st.bg = e.target.checked; upd(); });
   root.querySelector('#capPos').addEventListener('change', e => { st.position = e.target.value; upd(); });
+  const presetSel = root.querySelector('#capPreset');
+  if (presetSel) presetSel.addEventListener('change', e => {
+    if (!e.target.value) return;
+    Object.assign(S.capStyle, applyCaptionPreset(S.capStyle, e.target.value));
+    upd();
+  });
   root.querySelector('#capAdd').addEventListener('click', () => {
     const t = preview.t;
     const c = { id: uid('cap'), start: Math.round(t * 10) / 10, end: Math.round((t + 2.5) * 10) / 10, text: 'Caption text' };

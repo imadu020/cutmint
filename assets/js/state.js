@@ -6,6 +6,7 @@
    browser, on this device only — see projects.js for the store logic. */
 import { transitionOverlap } from './core.js';
 import { PROJECTS_KEY, LEGACY_KEY, emptyStore, parseStore, serializeStore, findProject, upsertProject, removeProject, listSummaries, migrateLegacy } from './projects.js';
+import { makeBundle, serializeBundle, parseBundle } from './bundle.js';
 
 let seq = 1;
 export const uid = (p) => p + '_' + (seq++) + '_' + Math.random().toString(36).slice(2, 7);
@@ -18,8 +19,10 @@ export const S = {
   audioClips: [],   // {id,mediaId,in,out,start,span,loop,volume}
   captions: [],     // {id,start,end,text}
   texts: [],        // {id,start,end,text,pos,size,color}
-  capStyle: { size: 34, color: '#FFFFFF', bg: true, position: 'bottom' },
+  capStyle: { size: 34, color: '#FFFFFF', bg: true, position: 'bottom', bold: true, preset: 'classic' },
   duckMusic: true,
+  beat: { bpm: 120, offset: 0, enabled: false }, // beat grid — OFF by default; nothing snaps until enabled
+  exportPreset: 'p720',
   selected: null,   // {type:'clip'|'audio'|'caption'|'text'|'media', id}
   playhead: 0,
   name: 'Untitled project',
@@ -93,15 +96,18 @@ export function snapshot() {
   return {
     media: S.media.map(({ analysis, ...m }) => m),
     clips: S.clips, audioClips: S.audioClips, captions: S.captions, texts: S.texts,
-    capStyle: S.capStyle, duckMusic: S.duckMusic, name: S.name
+    capStyle: S.capStyle, duckMusic: S.duckMusic, name: S.name,
+    beat: S.beat, exportPreset: S.exportPreset
   };
 }
 function applyData(d) {
   S.media = (d.media || []).map(m => ({ ...m, missing: !m.builtin && !files.has(m.id) }));
   S.clips = d.clips || []; S.audioClips = d.audioClips || [];
   S.captions = d.captions || []; S.texts = d.texts || [];
-  S.capStyle = d.capStyle || { size: 34, color: '#FFFFFF', bg: true, position: 'bottom' };
+  S.capStyle = { size: 34, color: '#FFFFFF', bg: true, position: 'bottom', bold: true, preset: 'classic', ...(d.capStyle || {}) };
   S.duckMusic = d.duckMusic !== false;
+  S.beat = { bpm: 120, offset: 0, enabled: false, ...((d.beat && typeof d.beat === 'object') ? d.beat : {}) };
+  S.exportPreset = typeof d.exportPreset === 'string' ? d.exportPreset : 'p720';
   S.name = d.name || 'Untitled project';
   S.selected = null;
   S.playhead = 0;
@@ -161,6 +167,30 @@ export function deleteSavedProject(id) {
   changed();
   return true;
 }
+/* ---------- project bundles (.json files, edit state only) ---------- */
+/* Serialised bundle for a saved project (defaults to the open one).
+   Contains the full edit state — never any media file. */
+export function exportBundleText(id) {
+  save(); // make sure the open edit is in the store first
+  const st = loadStore();
+  const p = findProject(st, id || S.projectId) || st.projects[0];
+  if (!p) return null;
+  const b = makeBundle(p, Date.now());
+  return b ? serializeBundle(b) : null;
+}
+/* Import a bundle: validates, then ADDS the project to the store under a
+   fresh id (an existing project with the same id is never overwritten and
+   the store is never wiped). Returns { ok, id } or { ok:false, error }. */
+export function importBundleText(text) {
+  const r = parseBundle(text);
+  if (!r.ok) return r;
+  const st = loadStore();
+  const id = uid('p');
+  upsertProject(st, { id, name: r.entry.name, data: r.entry.data, now: Date.now() });
+  persistStore();
+  return { ok: true, id, name: r.entry.name };
+}
+
 export function resetProject() {
   for (const [, f] of files) if (f.url) URL.revokeObjectURL(f.url);
   files.clear();

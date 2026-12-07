@@ -174,5 +174,9 @@ ffargsTests(test, near);
 const { default: projectsTests } = await import('./projects-tests.mjs');
 projectsTests(test, near);
 
+/* --- Beyond-Winners Wave B (presets / beat grid / bundles / caption styles) --- */
+const { default: waveBTests } = await import('./waveb-tests.mjs');
+await waveBTests(test, near);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

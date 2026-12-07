@@ -3,6 +3,7 @@
    edge handles = trim. All edits mutate state and fire changed(). */
 import { S, mediaById, clipStarts, clipLen, timelineDuration, audioSpan, changed } from './state.js';
 import { clamp, fmtClock } from './core.js';
+import { gridBeats, snapCut } from './beatgrid.js';
 
 export class Timeline {
   constructor(root, preview) {
@@ -26,6 +27,7 @@ export class Timeline {
           <div class="tl-track" data-track="audio"><div class="tl-label">Music</div><div class="tl-lane" id="laneAudio"></div></div>
           <div class="tl-track" data-track="caption"><div class="tl-label">Captions</div><div class="tl-lane" id="laneCap"></div></div>
           <div class="tl-track" data-track="text"><div class="tl-label">Text</div><div class="tl-lane" id="laneText"></div></div>
+          <div class="tl-beats" id="tlBeats"></div>
           <div class="tl-playhead" id="tlHead"></div>
         </div>
       </div>`;
@@ -33,6 +35,7 @@ export class Timeline {
       zoom: this.root.querySelector('#tlZoom'), dur: this.root.querySelector('#tlDur'),
       scroll: this.root.querySelector('#tlScroll'), inner: this.root.querySelector('#tlInner'),
       ruler: this.root.querySelector('#tlRuler'), head: this.root.querySelector('#tlHead'),
+      beats: this.root.querySelector('#tlBeats'),
       video: this.root.querySelector('#laneVideo'), audio: this.root.querySelector('#laneAudio'),
       cap: this.root.querySelector('#laneCap'), text: this.root.querySelector('#laneText')
     };
@@ -69,6 +72,14 @@ export class Timeline {
       rh += `<span class="tick" style="left:${76 + t * this.px}px">${fmtClock(t)}</span>`;
     }
     this.el.ruler.innerHTML = rh;
+    // Beat grid overlay — drawn only when the user has switched the grid
+    // on (it is off by default, and then this stays empty).
+    if (this.el.beats) {
+      const beat = S.beat || {};
+      this.el.beats.innerHTML = beat.enabled
+        ? gridBeats(beat.bpm, beat.offset || 0, dur).map(t => `<span class="beat-line" style="left:${76 + t * this.px}px"></span>`).join('')
+        : '';
+    }
     const starts = clipStarts();
     this.el.video.innerHTML = S.clips.map((c, i) => {
       const m = mediaById(c.mediaId);
@@ -158,6 +169,12 @@ export class Timeline {
       } else if (edge === 'r') {
         const maxOut = m && m.kind !== 'image' ? m.dur : orig.in + 3600;
         item.out = clamp(orig.out + dt * (item.speed || 1), orig.in + 0.2, maxOut);
+        // The clip's end is a cut point: snap it to the beat grid when on.
+        if (S.beat && S.beat.enabled && idx >= 0) {
+          const endT = starts[idx] + (item.out - item.in) / (item.speed || 1);
+          const snapped = snapCut(endT, S.beat);
+          item.out = clamp(item.in + (snapped - starts[idx]) * (item.speed || 1), orig.in + 0.2, maxOut);
+        }
       } else {
         // reorder: find target index by centre position
         const myStart = starts[idx] + dt;
@@ -177,11 +194,11 @@ export class Timeline {
         const maxSpan = item.loop ? 3600 : (item.out - item.in);
         item.span = clamp((orig.span || (orig.out - orig.in)) + dt, 0.3, maxSpan);
       } else {
-        item.start = clamp(orig.start + dt, 0, 86400);
+        item.start = snapCut(clamp(orig.start + dt, 0, 86400), S.beat);
       }
     } else if (type === 'caption' || type === 'text') {
-      if (edge === 'r') item.end = clamp(orig.end + dt, orig.start + 0.3, 86400);
-      else { const len = orig.end - orig.start; item.start = clamp(orig.start + dt, 0, 86400); item.end = item.start + len; }
+      if (edge === 'r') item.end = snapCut(clamp(orig.end + dt, orig.start + 0.3, 86400), S.beat);
+      else { const len = orig.end - orig.start; item.start = snapCut(clamp(orig.start + dt, 0, 86400), S.beat); item.end = item.start + len; }
     }
   }
 }

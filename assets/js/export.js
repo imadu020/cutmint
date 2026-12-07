@@ -40,7 +40,7 @@ function drawCaptionPng(cap, style, W, H) {
   return canvasPng((ctx) => {
     const scale = H / 720;
     const fs = style.size * scale;
-    ctx.font = `700 ${fs}px Arial, sans-serif`;
+    ctx.font = `${style.bold === false ? 400 : 700} ${fs}px Arial, sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const lines = wrapText(ctx, cap.text.replace(/\n/g, ' '), W * 0.88);
     const lh = fs * 1.25, blockH = lines.length * lh + fs * 0.5;

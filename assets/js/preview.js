@@ -144,6 +144,7 @@ export class Preview {
       this.capEl.style.display = 'block';
       this.capEl.textContent = cap.text;
       this.capEl.style.fontSize = Math.max(13, st.size * 0.52) + 'px';
+      this.capEl.style.fontWeight = st.bold === false ? '400' : '700';
       this.capEl.style.color = st.color;
       this.capEl.style.background = st.bg ? 'rgba(0,0,0,0.62)' : 'transparent';
       this.capEl.style.top = st.position === 'top' ? '5%' : st.position === 'middle' ? '44%' : 'auto';

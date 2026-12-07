@@ -216,10 +216,31 @@ export function toSrt(caps) {
   return caps.map((c, i) => `${i + 1}\n${secToSrtTime(c.start)} --> ${secToSrtTime(c.end)}\n${c.text}\n`).join('\n');
 }
 
+/* ---------- Caption burn-in styles ----------
+   Three named styles. A style is a concrete set of the same fields the
+   caption controls edit (size / colour / background box / bold), so the
+   preview, the ASS burn-in and the PNG-overlay fallback all render the
+   picked style identically — one style object, every path. */
+export const CAPTION_STYLE_PRESETS = {
+  classic: { label: 'Classic', size: 34, color: '#FFFFFF', bg: true, bold: true },
+  pop:     { label: 'Bold Pop', size: 46, color: '#FFD60A', bg: true, bold: true },
+  minimal: { label: 'Minimal', size: 28, color: '#FFFFFF', bg: false, bold: false }
+};
+
+/* Apply a named style to a caption style object: the preset's fields win,
+   position (the user's own placement choice) is kept. Unknown names leave
+   the style untouched apart from clearing the preset marker. */
+export function applyCaptionPreset(style, presetId) {
+  const p = CAPTION_STYLE_PRESETS[presetId];
+  const base = { size: 34, color: '#FFFFFF', bg: true, position: 'bottom', bold: true, ...(style || {}) };
+  if (!p) return { ...base, preset: null };
+  return { ...base, size: p.size, color: p.color, bg: p.bg, bold: p.bold, preset: presetId };
+}
+
 /* ASS subtitle file for burn-in (libass). Style: PlayRes 1280x720 space. */
 export function assEscape(s) { return String(s).replace(/\n/g, '\\N').replace(/[{}\\]/g, ''); }
 export function toAss(caps, style) {
-  const { size = 34, color = '#FFFFFF', bg = true, position = 'bottom' } = style || {};
+  const { size = 34, color = '#FFFFFF', bg = true, position = 'bottom', bold = true } = style || {};
   const rgb = color.replace('#', '');
   const assColor = '&H00' + rgb.slice(4, 6) + rgb.slice(2, 4) + rgb.slice(0, 2); // AABBGGRR
   const align = position === 'top' ? 8 : position === 'middle' ? 5 : 2;
@@ -228,7 +249,7 @@ export function toAss(caps, style) {
     const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = (t % 60);
     return `${h}:${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}`;
   };
-  let out = `[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: CM,Arial,${size},${assColor},&H000000FF,&H00000000,&H96000000,-1,0,0,0,100,100,0,0,${borderStyle},1.5,0,${align},24,24,36,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n`;
+  let out = `[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: CM,Arial,${size},${assColor},&H000000FF,&H00000000,&H96000000,${bold === false ? 0 : -1},0,0,0,100,100,0,0,${borderStyle},1.5,0,${align},24,24,36,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n`;
   for (const c of caps) out += `Dialogue: 0,${assT(c.start)},${assT(c.end)},CM,,0,0,0,,${assEscape(c.text)}\n`;
   return out;
 }

@@ -67,6 +67,19 @@ label input[type="text"],label input[type="number"],label select{width:100%;marg
 .cap-overlay{bottom:6%}
 .text-overlay{top:6%}
 .stage-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#9fb8b1;z-index:0;font-size:15px;padding:20px;text-align:center}
+.safe-guides{position:absolute;inset:0;z-index:4;pointer-events:none}
+.safe-rect{position:absolute;border:1px dashed rgba(255,255,255,.75);box-shadow:0 0 0 1px rgba(0,0,0,.35)}
+.safe-rect span{position:absolute;top:2px;left:4px;font-size:10px;font-weight:700;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.8);letter-spacing:.02em}
+.safe-rect.safe-title{border-color:var(--mint);border-style:solid}
+.safe-rect.safe-ui-bottom{border:none;background:rgba(214,69,69,.18);box-shadow:inset 0 1px 0 rgba(214,69,69,.8)}
+.safe-rect.safe-ui-bottom span{color:#ffb3b3}
+.stage-tools{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.inline-check{display:inline-flex;gap:6px;align-items:center;font-weight:600;font-size:13px;margin:0}
+.inline-check input{margin:0}
+.bundle-box{border-top:1px dashed var(--line);margin-top:12px;padding-top:6px}
+.bundle-box h3{margin:8px 0 4px}
+.tl-beats{position:absolute;top:0;bottom:0;left:0;right:0;pointer-events:none;z-index:1}
+.beat-line{position:absolute;top:20px;bottom:0;width:1px;background:rgba(0,191,165,.45)}
 .transport{display:flex;gap:10px;align-items:center;margin:10px 0}
 .transport input[type="range"]{flex:1}
 .time-label{font-variant-numeric:tabular-nums;font-size:13px;color:var(--muted);min-width:96px}

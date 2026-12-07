@@ -78,6 +78,14 @@ gtag('config', 'G-6K6K2BD7PW');
       <label>Project name <input type="text" id="projName" maxlength="80"></label>
       <p class="hint" id="projSavedNote"></p>
       <div id="projList" class="proj-list"></div>
+      <div class="bundle-box">
+        <h3>Project bundle <span class="tag">move to another device</span></h3>
+        <p class="hint">Export this project as one small .json bundle — the full edit (cuts, captions, settings) but <b>never your video files</b>: they cannot travel in a file and are never uploaded. On the other device, import the bundle, then re-select the same files — they re-link only on an exact name + size match, and a wrong file is refused, never guessed.</p>
+        <div class="row-btns">
+          <button id="btnBundleExport" class="btn" type="button">Export bundle (.json)</button>
+          <label class="btn file-btn">Import bundle<input type="file" id="bundleImport" accept=".json,application/json" hidden></label>
+        </div>
+      </div>
     </div>
   </aside>
 
@@ -89,7 +97,12 @@ gtag('config', 'G-6K6K2BD7PW');
       <img id="stageImg" alt="" style="display:none">
       <div id="textOverlay" class="overlay text-overlay" style="display:none"></div>
       <div id="capOverlay" class="overlay cap-overlay" style="display:none"></div>
+      <div id="safeGuides" class="safe-guides" aria-hidden="true"></div>
       <div class="stage-empty" id="stageEmpty">Add clips to the timeline to preview your edit</div>
+    </div>
+    <div class="stage-tools">
+      <label class="inline-check"><input type="checkbox" id="guidesToggle" checked> Safe-zone guides (for the export shape below)</label>
+      <span class="hint" id="shapeLabel"></span>
     </div>
     <div class="transport">
       <button id="btnPlay" class="btn primary" type="button">▶ Play</button>
@@ -130,6 +143,17 @@ gtag('config', 'G-6K6K2BD7PW');
     </div>
 
     <div class="card">
+      <h2>Beat grid</h2>
+      <p class="hint">Set the tempo of your music and cut points — splits, clip end trims, caption and music moves — snap to the beat. <b>The grid is off by default</b>: nothing snaps and nothing is drawn until you switch it on.</p>
+      <label>Tempo (BPM) <input type="number" id="beatBpm" value="120" min="30" max="300" step="1"></label>
+      <div class="row-btns">
+        <button id="btnTapTempo" class="btn" type="button">Tap tempo</button>
+        <label class="inline-check"><input type="checkbox" id="beatOn"> Beat grid on — snap cuts to the beat</label>
+      </div>
+      <p class="hint" id="beatStatus">Beat grid: off (default). Your cuts stay exactly where you put them.</p>
+    </div>
+
+    <div class="card">
       <h2>Captions</h2>
       <div class="row-btns">
         <button id="capAdd" class="btn" type="button">+ At playhead</button>
@@ -138,6 +162,13 @@ gtag('config', 'G-6K6K2BD7PW');
       </div>
       <div id="capList" class="cap-list"></div>
       <div class="cap-style">
+        <label>Burn-in style
+          <select id="capPreset">
+            <option value="classic">Classic — white on a soft box</option>
+            <option value="pop">Bold Pop — big yellow, made to be read on a phone</option>
+            <option value="minimal">Minimal — small, no box, regular weight</option>
+          </select>
+        </label>
         <label>Size <input type="range" id="capSize" min="20" max="64" value="34"></label>
         <label>Colour <input type="color" id="capColor" value="#FFFFFF"></label>
         <label><input type="checkbox" id="capBg" checked> Background box</label>
@@ -180,8 +211,9 @@ gtag('config', 'G-6K6K2BD7PW');
       <h2>Export MP4</h2>
       <label>Quality / shape
         <select id="expPreset">
-          <option value="p720">HD 720p</option>
-          <option value="p1080">Full HD 1080p</option>
+          <option value="p720">HD 720p — 16:9</option>
+          <option value="p1080">Full HD 1080p — 16:9</option>
+          <option value="square">Square 1:1 (1080×1080)</option>
           <option value="shorts">Shorts 9:16 (1080×1920)</option>
         </select>
       </label>

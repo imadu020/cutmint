@@ -1,6 +1,9 @@
 /* CutMint app boot + wiring. */
-import { S, files, uid, changed, onChange, load, resetProject, mediaById, clipLen, clipStarts, timelineDuration, audioSpan, listSavedProjects, openProject, deleteSavedProject } from './state.js';
+import { S, files, uid, changed, onChange, load, resetProject, mediaById, clipLen, clipStarts, timelineDuration, audioSpan, listSavedProjects, openProject, deleteSavedProject, exportBundleText, importBundleText } from './state.js';
 import { clamp, fmtTime } from './core.js';
+import { PRESETS, safeZoneRects } from './ffargs.js';
+import { snapCut, bpmFromTaps, validBpm } from './beatgrid.js';
+import { bundleFilename } from './bundle.js';
 import { Preview } from './preview.js';
 import { Timeline, escapeHtml } from './timeline.js';
 import { addFiles, renderBin, BUILTIN_MUSIC } from './bin.js';
@@ -66,7 +69,14 @@ function deleteSelected() {
 }
 $('#btnDelete').addEventListener('click', deleteSelected);
 $('#btnSplit').addEventListener('click', () => {
-  const t = preview.t;
+  let t = preview.t;
+  // With the beat grid on, the split lands on the nearest beat.
+  const snapped = snapCut(t, S.beat);
+  if (snapped !== t) {
+    const starts0 = clipStarts();
+    const i0 = S.clips.findIndex((c, j) => snapped > starts0[j] + 0.05 && snapped < starts0[j] + clipLen(c) - 0.05);
+    if (i0 >= 0) t = snapped;
+  }
   const starts = clipStarts();
   const i = S.clips.findIndex((c, j) => t > starts[j] + 0.05 && t < starts[j] + clipLen(c) - 0.05);
   if (i < 0) { status('Put the playhead inside a clip to split it.'); return; }
@@ -336,6 +346,88 @@ function refreshSpeechClips() {
   }).join('');
 }
 
+/* ---------- export shape + safe-zone guides ---------- */
+function updateStageShape() {
+  const preset = $('#expPreset').value || S.exportPreset || 'p720';
+  if (S.exportPreset !== preset) S.exportPreset = preset;
+  const dims = PRESETS[preset] || PRESETS.p720;
+  const stage = $('#stage');
+  stage.style.aspectRatio = dims.w + ' / ' + dims.h;
+  stage.style.maxWidth = dims.h > dims.w ? '400px' : dims.h === dims.w ? '560px' : '';
+  stage.style.margin = '0 auto';
+  $('#shapeLabel').textContent = 'Preview shape: ' + dims.label + ' — export renders exactly ' + dims.w + '×' + dims.h + '.';
+  const guides = $('#safeGuides');
+  if ($('#guidesToggle').checked) {
+    guides.style.display = 'block';
+    guides.innerHTML = safeZoneRects(preset).map(r =>
+      `<div class="safe-rect safe-${r.id}" style="left:${r.x * 100}%;top:${r.y * 100}%;width:${r.w * 100}%;height:${r.h * 100}%"><span>${r.label}</span></div>`).join('');
+  } else {
+    guides.style.display = 'none';
+    guides.innerHTML = '';
+  }
+}
+$('#expPreset').addEventListener('change', () => { updateStageShape(); changed(); });
+$('#guidesToggle').addEventListener('change', updateStageShape);
+
+/* ---------- beat grid ---------- */
+let taps = [];
+function renderBeat() {
+  const b = S.beat || { bpm: 120, enabled: false };
+  const bpmInput = $('#beatBpm');
+  if (document.activeElement !== bpmInput) bpmInput.value = b.bpm;
+  $('#beatOn').checked = !!b.enabled;
+  $('#beatStatus').textContent = b.enabled
+    ? 'Beat grid: ON at ' + b.bpm + ' BPM — splits, clip end trims, caption and music moves snap to the beat, and the grid is drawn on the timeline.'
+    : 'Beat grid: off (default). Your cuts stay exactly where you put them.';
+}
+$('#beatBpm').addEventListener('change', (e) => {
+  const v = parseFloat(e.target.value);
+  if (validBpm(v)) { S.beat.bpm = Math.round(v * 10) / 10; changed(); }
+  else { e.target.value = S.beat.bpm; status('Tempo must be between 30 and 300 BPM.'); }
+});
+$('#beatOn').addEventListener('change', (e) => { S.beat.enabled = e.target.checked; changed(); });
+$('#btnTapTempo').addEventListener('click', () => {
+  const now = performance.now();
+  if (taps.length && now - taps[taps.length - 1] > 2000) taps = [];
+  taps.push(now);
+  if (taps.length > 12) taps = taps.slice(-12);
+  const bpm = bpmFromTaps(taps);
+  if (bpm) {
+    S.beat.bpm = bpm;
+    status('Tap tempo: ' + bpm + ' BPM from ' + taps.length + ' taps.' + (S.beat.enabled ? '' : ' Turn the beat grid on to snap cuts to it.'));
+    changed();
+  } else {
+    status('Tap tempo: tap at least twice, in time with the music…');
+  }
+});
+
+/* ---------- project bundles ---------- */
+$('#btnBundleExport').addEventListener('click', () => {
+  const text = exportBundleText();
+  if (!text) { status('Nothing to export yet — start an edit first.'); return; }
+  const blob = new Blob([text], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = bundleFilename(S.name);
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  status('Bundle saved: the full edit for “' + S.name + '” — no video files are in it, by design. On the other device, import it here and re-select the same files (exact name + size match).');
+});
+$('#bundleImport').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  const r = importBundleText(await f.text());
+  if (!r.ok) { status('Bundle not imported: ' + r.error); return; }
+  preview.pause();
+  if (openProject(r.id)) {
+    preview.seek(0);
+    status(S.media.some(m => m.missing)
+      ? 'Bundle imported as “' + r.name + '” and added to My Projects (nothing else was changed). Its files are not in the bundle — re-select them in the media bin; only an exact name + size match re-links, a wrong file is refused.'
+      : 'Bundle imported as “' + r.name + '” and added to My Projects.');
+  }
+});
+
 /* ---------- render loop ---------- */
 function renderAll() {
   const ae = document.activeElement;
@@ -348,6 +440,10 @@ function renderAll() {
   if (capCard && !capCard.closest('.card').contains(ae)) renderCaptionsPanel(document.querySelector('.tools-col'), preview, status);
   refreshAeMusic();
   refreshSpeechClips();
+  const expSel = $('#expPreset');
+  if (document.activeElement !== expSel && S.exportPreset && expSel.value !== S.exportPreset) expSel.value = S.exportPreset;
+  renderBeat();
+  updateStageShape();
   $('#stageEmpty').style.display = S.clips.length ? 'none' : 'flex';
   $('#seekBar').max = Math.max(0, timelineDuration());
   preview.render(preview.t);

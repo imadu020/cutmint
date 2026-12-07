@@ -4,16 +4,43 @@
 import { clamp } from './core.js';
 
 export const PRESETS = {
-  p720:  { w: 1280, h: 720,  label: 'HD 720p' },
-  p1080: { w: 1920, h: 1080, label: 'Full HD 1080p' },
+  p720:  { w: 1280, h: 720,  label: 'HD 720p — 16:9' },
+  p1080: { w: 1920, h: 1080, label: 'Full HD 1080p — 16:9' },
+  square:{ w: 1080, h: 1080, label: 'Square 1:1 (1080×1080)' },
   shorts:{ w: 1080, h: 1920, label: 'Shorts 9:16 (1080×1920)' }
 };
 
+/* Output dimensions for a preset — the render plan the export follows. */
+export function presetDims(preset) {
+  const p = PRESETS[preset] || PRESETS.p720;
+  return { w: p.w, h: p.h };
+}
+
+/* Safe-zone guides for the editor preview, as fractions of the output
+   frame (x/y/w/h in 0..1). Two standard broadcast zones — action-safe
+   (3.5% inset) and title-safe (8% inset) — plus, on 9:16, the bottom
+   strip where Shorts/Reels/TikTok put their own UI (captions, buttons),
+   so text kept out of it stays readable on the platform. */
+export function safeZoneRects(preset) {
+  const rects = [
+    { id: 'action', label: 'Action safe', x: 0.035, y: 0.035, w: 0.93, h: 0.93 },
+    { id: 'title', label: 'Title safe', x: 0.08, y: 0.08, w: 0.84, h: 0.84 }
+  ];
+  if (preset === 'shorts') {
+    rects.push({ id: 'ui-bottom', label: 'Platform UI — keep text above', x: 0, y: 0.78, w: 1, h: 0.22 });
+  }
+  if (preset === 'square') {
+    rects.push({ id: 'ui-bottom', label: 'Platform UI — keep text above', x: 0, y: 0.86, w: 1, h: 0.14 });
+  }
+  return rects;
+}
+
 /* Video filter that fits source into the preset frame.
-   Landscape presets: scale down + pad (letterbox). Shorts: scale + centre-crop. */
+   Landscape presets: scale down + pad (letterbox).
+   Shorts + Square: scale + centre-crop to fill the frame. */
 export function fitFilter(preset) {
   const { w, h } = PRESETS[preset];
-  if (preset === 'shorts') {
+  if (preset === 'shorts' || preset === 'square') {
     return `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,fps=30,format=yuv420p`;
   }
   return `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p`;
