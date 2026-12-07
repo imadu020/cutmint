@@ -202,6 +202,26 @@ footer{border-top:1px solid var(--line);padding:22px;text-align:center;color:var
 .fleet-group a strong{color:var(--mint-dark)}
 .fleet-group a:hover{text-decoration:underline}
 
+/* Pass 2 refinement: focus/selection states, anchor offset, reduced motion, 360px header */
+::selection{background:var(--tint-2);color:var(--ink)}
+:focus-visible{outline:3px solid var(--brand-ink);outline-offset:2px;border-radius:4px}
+.hero :focus-visible,.closing :focus-visible{outline-color:#fff}
+html{scroll-padding-top:84px}
+@media (max-width:640px){
+  .topbar{padding:8px 12px;gap:10px}
+  .brand{font-size:18px;flex:none}
+  .topbar nav{gap:10px;overflow-x:auto;white-space:nowrap;scrollbar-width:none}
+  .topbar nav::-webkit-scrollbar{display:none}
+  .topbar nav a{font-size:14px}
+  .topbar nav .btn{padding:5px 9px;font-size:13px}
+  .transport{flex-wrap:wrap}
+  .time-label{min-width:0}
+  .hero-panel{padding:10px}
+  .hp-lab{width:52px}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{transition:none!important;animation:none!important}
+}
 .ad-slot{margin:22px auto;text-align:center}
 .ad-label{display:none;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#666;text-align:center;margin-bottom:6px}
 .ad-slot.filled .ad-label{display:block}
