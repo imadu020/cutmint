@@ -43,152 +43,80 @@ gtag('config', 'G-6K6K2BD7PW');
 </script>
 </head>
 <body>
-<header class="topbar">
-  <a class="brand" href="./">
-    <img src="assets/img/logo.svg" width="30" height="30" alt="" aria-hidden="true">
-    <span>Cut<strong>Mint</strong></span>
-  </a>
-  <nav>
-    <a href="how-it-works/">How it works</a>
-    <a href="auto-edit/">Auto-Edit guide</a>
-    <a href="privacy/">Privacy</a>
-    <button id="btnNew" class="btn ghost" type="button">New project</button>
+<main class="app-shell" id="editor">
+  <header class="topbar">
+    <a class="brand" href="./">
+      <img src="assets/img/logo.svg" width="30" height="30" alt="" aria-hidden="true">
+      <span>Cut<strong>Mint</strong></span>
+    </a>
+    <div class="topbar-proj">
+      <input type="text" id="projName" maxlength="80" aria-label="Project name">
+      <span class="hint" id="projSavedNote"></span>
+    </div>
+    <nav>
+      <a href="how-it-works/">How it works</a>
+      <a href="auto-edit/">Auto-Edit guide</a>
+      <a href="privacy/">Privacy</a>
+      <button id="btnNew" class="btn ghost" type="button">New project</button>
+      <button id="btnExportJump" class="btn primary" type="button">Export</button>
+    </nav>
+  </header>
+
+  <nav class="tool-rail" aria-label="Editor tools">
+    <button class="rail-btn" type="button" data-tool="media" aria-pressed="true"><span class="rail-ic" aria-hidden="true">▦</span><span class="rail-lab">Media</span></button>
+    <button class="rail-btn" type="button" data-tool="text" aria-pressed="false"><span class="rail-ic" aria-hidden="true">T</span><span class="rail-lab">Text</span></button>
+    <button class="rail-btn" type="button" data-tool="captions" aria-pressed="false"><span class="rail-ic" aria-hidden="true">❝</span><span class="rail-lab">Captions</span></button>
+    <button class="rail-btn" type="button" data-tool="audio" aria-pressed="false"><span class="rail-ic" aria-hidden="true">♪</span><span class="rail-lab">Audio</span></button>
+    <button class="rail-btn" type="button" data-tool="effects" aria-pressed="false"><span class="rail-ic" aria-hidden="true">✦</span><span class="rail-lab">Effects</span></button>
+    <button class="rail-btn" type="button" data-tool="canvas" aria-pressed="false"><span class="rail-ic" aria-hidden="true">▣</span><span class="rail-lab">Canvas</span></button>
+    <button class="rail-btn" type="button" data-tool="auto" aria-pressed="false"><span class="rail-ic" aria-hidden="true">⚡</span><span class="rail-lab">Auto-Edit</span></button>
+    <button class="rail-btn rail-export" type="button" data-tool="export" aria-pressed="false"><span class="rail-ic" aria-hidden="true">⬇</span><span class="rail-lab">Export</span></button>
   </nav>
-</header>
 
-<section class="hero">
-  <p class="eyebrow on-deep">Free browser video editor</p>
-  <h1>Turn your clips into a finished video — <span class="accent">free, in your browser.</span></h1>
-  <p class="sub">Drop in your clips — even 200 of them — and CutMint finds the best moments, cuts them to the beat of your music, and builds the edit for you. Then trim it by hand, add captions, and export an MP4. Your work auto-saves as a project on this device, so you can close the tab and finish later.</p>
-  <div class="badges">
-    <span>✓ Free</span><span>✓ No watermark</span><span>✓ No sign-up</span><span>✓ Files never leave your device</span><span>✓ Nothing is uploaded</span><span>✓ Projects saved on this device</span>
-  </div>
-  <div class="hero-panel" aria-hidden="true">
-    <div class="hp-stage">
-      <div class="hp-play"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="#fff"/></svg></div>
-      <div class="hp-cap"><span>Your best moments, cut to the beat.</span></div>
-      <div class="hp-time">0:42 / 1:00</div>
-    </div>
-    <div class="hp-tl">
-      <div class="hp-row"><span class="hp-lab">Video</span><div class="hp-lane"><i class="hp-blk" style="left:1%;width:24%">clip-01.mp4</i><i class="hp-blk" style="left:26%;width:30%">clip-02.mp4</i><i class="hp-blk" style="left:57%;width:41%">clip-03.mp4</i></div></div>
-      <div class="hp-row"><span class="hp-lab">Music</span><div class="hp-lane"><i class="hp-blk audio" style="left:1%;width:97%">Carefree — Kevin MacLeod loop</i></div></div>
-      <div class="hp-row thin"><span class="hp-lab">Captions</span><div class="hp-lane"><i class="hp-blk cap" style="left:8%;width:34%">Your best moments…</i><i class="hp-blk cap" style="left:52%;width:30%">…cut to the beat</i></div></div>
-      <div class="hp-playhead"></div>
-    </div>
-  </div>
-  <div class="proof">
-    <div class="stat"><b>200</b><span>clips in one project</span></div>
-    <div class="stat"><b>4</b><span>export shapes — 720p, 1080p, 1:1, 9:16</span></div>
-    <div class="stat"><b>6</b><span>built-in music loops, free to use</span></div>
-    <div class="stat"><b>0</b><span>files uploaded, ever</span></div>
-  </div>
-</section>
+  <div class="panel-stack">
+    <div class="sheet-head"><span id="sheetTitle">Media</span><button id="sheetClose" class="btn ghost" type="button" aria-label="Close panel">✕</button></div>
 
-<div class="ad-slot leader-slot" data-slot="page-top"></div>
-
-<main class="editor" id="editor">
-  <!-- LEFT: media bin -->
-  <aside class="col bin-col">
-    <div class="card">
-      <h2>Media bin</h2>
-      <div class="dropzone" id="dropZone">
-        <p><b>Drop video, audio or image files here</b><br>or</p>
-        <label class="btn primary file-btn">Pick files<input type="file" id="filePick" multiple accept="video/*,audio/*,image/*" hidden></label>
-        <p class="hint">Up to 200 files. Everything is processed on your device.</p>
+    <section class="tool-panel" data-panel="media" data-active>
+      <p class="panel-title">Media</p>
+      <div class="card">
+        <p class="panel-sub">Media bin</p>
+        <div class="dropzone" id="dropZone">
+          <p><b>Drop video, audio or image files here</b><br>or</p>
+          <label class="btn primary file-btn">Pick files<input type="file" id="filePick" multiple accept="video/*,audio/*,image/*" hidden></label>
+          <p class="hint">Up to 200 files. Everything is processed on your device.</p>
+        </div>
+        <div id="binList" class="bin-list"></div>
       </div>
-      <div id="binList" class="bin-list"></div>
-    </div>
-    <div class="card">
-      <h2>Built-in music <span class="tag">free to use</span></h2>
-      <p class="hint">Licensed loops by Kevin MacLeod (CC BY 4.0) — credit is in the app and the <a href="LICENCES.md">licences file</a>. You can also use your own music.</p>
-      <div id="musicLib"></div>
-    </div>
-    <div class="card" id="projectsCard">
-      <h2>My Projects <span class="tag">this device only</span></h2>
-      <p class="hint">Your edit auto-saves here as you work — source file names, trim points, captions and settings — in this browser, on this device only. Nothing is uploaded and there is no account. Your video files themselves are <b>not</b> stored (browsers cannot keep them), so when you reopen a project you will be asked to pick the same files again; they are matched by name and size, and your edit comes straight back. Up to 20 projects are kept on this device; when the list is full, the oldest project is removed to make room.</p>
-      <label>Project name <input type="text" id="projName" maxlength="80"></label>
-      <p class="hint" id="projSavedNote"></p>
-      <div id="projList" class="proj-list"></div>
-      <div class="bundle-box">
-        <h3>Project bundle <span class="tag">move to another device</span></h3>
-        <p class="hint">Export this project as one small .json bundle — the full edit (cuts, captions, settings) but <b>never your video files</b>: they cannot travel in a file and are never uploaded. On the other device, import the bundle, then re-select the same files — they re-link only on an exact name + size match, and a wrong file is refused, never guessed.</p>
-        <div class="row-btns">
-          <button id="btnBundleExport" class="btn" type="button">Export bundle (.json)</button>
-          <label class="btn file-btn">Import bundle<input type="file" id="bundleImport" accept=".json,application/json" hidden></label>
+      <div class="card" id="projectsCard">
+        <p class="panel-sub">My Projects <span class="tag">this device only</span></p>
+        <p class="hint">Your edit auto-saves here as you work — source file names, trim points, captions and settings — in this browser, on this device only. Nothing is uploaded and there is no account. Your video files themselves are <b>not</b> stored (browsers cannot keep them), so when you reopen a project you will be asked to pick the same files again; they are matched by name and size, and your edit comes straight back. Up to 20 projects are kept on this device; when the list is full, the oldest project is removed to make room.</p>
+        <div id="projList" class="proj-list"></div>
+        <div class="bundle-box">
+          <h3>Project bundle <span class="tag">move to another device</span></h3>
+          <p class="hint">Export this project as one small .json bundle — the full edit (cuts, captions, settings) but <b>never your video files</b>: they cannot travel in a file and are never uploaded. On the other device, import the bundle, then re-select the same files — they re-link only on an exact name + size match, and a wrong file is refused, never guessed.</p>
+          <div class="row-btns">
+            <button id="btnBundleExport" class="btn" type="button">Export bundle (.json)</button>
+            <label class="btn file-btn">Import bundle<input type="file" id="bundleImport" accept=".json,application/json" hidden></label>
+          </div>
         </div>
       </div>
-    </div>
-  </aside>
+    </section>
 
-  <!-- CENTRE: preview + timeline -->
-  <section class="col stage-col">
-    <div class="stage" id="stage">
-      <video id="vidB" playsinline preload="auto"></video>
-      <video id="vidA" playsinline preload="auto"></video>
-      <img id="stageImg" alt="" style="display:none">
-      <div id="textOverlay" class="overlay text-overlay" style="display:none"></div>
-      <div id="capOverlay" class="overlay cap-overlay" style="display:none"></div>
-      <div id="safeGuides" class="safe-guides" aria-hidden="true"></div>
-      <div class="stage-empty" id="stageEmpty">Add clips to the timeline to preview your edit</div>
-    </div>
-    <div class="stage-tools">
-      <label class="inline-check"><input type="checkbox" id="guidesToggle" checked> Safe-zone guides (for the export shape below)</label>
-      <span class="hint" id="shapeLabel"></span>
-    </div>
-    <div class="transport">
-      <button id="btnPlay" class="btn primary" type="button">▶ Play</button>
-      <span id="timeLabel" class="time-label">0:00.0 / 0:00.0</span>
-      <input type="range" id="seekBar" min="0" max="0" step="0.01" value="0">
-      <button id="btnSplit" class="btn" type="button" title="Split the clip at the playhead">✂ Split</button>
-      <button id="btnDelete" class="btn" type="button" title="Delete the selected item">Delete</button>
-    </div>
-    <div id="timelineRoot" class="timeline-root"></div>
-    <p class="hint tl-hint">Drag clips to reorder · drag edges to trim · click the ruler to jump · drag captions and text to move them.</p>
-  </section>
-
-  <!-- RIGHT: tools -->
-  <aside class="col tools-col">
-    <div class="card accent-card">
-      <h2>★ Auto-Edit</h2>
-      <p class="hint">CutMint analyses every video — the loud, moving, alive moments — finds the beat in your music, and builds the edit on the timeline. You can change everything afterwards.</p>
-      <label>Music
-        <select id="aeMusicSel"><option value="">No music</option></select>
-      </label>
-      <label>Target length
-        <select id="aeTargetSel">
-          <option value="30">Short — 30 seconds</option>
-          <option value="60" selected>Short — 60 seconds</option>
-          <option value="180">3 minutes</option>
-          <option value="full">Best of everything</option>
-        </select>
-      </label>
-      <p class="hint"><b>Warning:</b> Auto-Edit replaces the current timeline — your clips stay in the bin.</p>
-      <button id="btnAutoEdit" class="btn primary big" type="button">✦ Build my edit</button>
-    </div>
-
-    <div class="card">
-      <h2>Silence remover</h2>
-      <p class="hint">One click cuts the silent, dead parts out of every clip on the timeline.</p>
-      <label>Keep padding (seconds) <input type="number" id="silPad" value="0.15" min="0" max="1" step="0.05"></label>
-      <button id="btnSilence" class="btn" type="button">Remove silence</button>
-      <p class="hint" id="silStatus"></p>
-    </div>
-
-    <div class="card">
-      <h2>Beat grid</h2>
-      <p class="hint">Set the tempo of your music and cut points — splits, clip end trims, caption and music moves — snap to the beat. <b>The grid is off by default</b>: nothing snaps and nothing is drawn until you switch it on.</p>
-      <label>Tempo (BPM) <input type="number" id="beatBpm" value="120" min="30" max="300" step="1"></label>
-      <label>Grid offset (seconds) <input id="beatOffset" type="number" min="0" max="2" step="0.05" value="0"></label>
-      <p class="hint">The grid is anchored to the start of the timeline; the offset shifts it to line up with music that starts later.</p>
-      <div class="row-btns">
-        <button id="btnTapTempo" class="btn" type="button">Tap tempo</button>
-        <label class="inline-check"><input type="checkbox" id="beatOn"> Beat grid on — snap cuts to the beat</label>
+    <section class="tool-panel" data-panel="text">
+      <p class="panel-title">Text</p>
+      <div class="card">
+        <p class="panel-sub">Text overlay</p>
+        <button id="txtAdd" class="btn" type="button">+ Add title text at playhead</button>
+        <p class="panel-sub" style="margin-top:14px">Styles</p>
+        <p class="hint">Pick a style, then it applies to the selected text — or to the next text you add if none is selected. Styles render in the export exactly as styled.</p>
+        <div id="textStyles" class="chip-grid"></div>
+        <p class="panel-sub" style="margin-top:14px">On the timeline</p>
+        <div id="textList" class="cap-list"></div>
       </div>
-      <p class="hint" id="beatStatus">Beat grid: off (default). Your cuts stay exactly where you put them.</p>
-    </div>
+    </section>
 
-    <div class="card">
-      <h2>Captions</h2>
+    <section class="tool-panel card" data-panel="captions">
+      <p class="panel-title">Captions</p>
       <div class="row-btns">
         <button id="capAdd" class="btn" type="button">+ At playhead</button>
         <label class="btn file-btn">Import .srt<input type="file" id="capSrtImport" accept=".srt" hidden></label>
@@ -210,6 +138,18 @@ gtag('config', 'G-6K6K2BD7PW');
           <select id="capPos"><option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option></select>
         </label>
       </div>
+      <div class="kara-box">
+        <h3>Karaoke from script</h3>
+        <p class="hint">Paste a script and CutMint splits it into short cues with estimated word timings, so the spoken word lights up as it plays. Timings are estimates — drag cues to fix drift.</p>
+        <label>Script<textarea id="karaText" rows="4" placeholder="Paste the words spoken in your video…"></textarea></label>
+        <div class="row-btns">
+          <button id="karaBuild" class="btn primary" type="button">Build karaoke captions</button>
+        </div>
+        <label>Karaoke style
+          <select id="karaPreset"></select>
+        </label>
+        <label>Highlight colour <input type="color" id="karaColor" value="#A78BFA"></label>
+      </div>
       <div class="speech-box">
         <h3>Speech captions (beta)</h3>
         <p class="hint">Your browser listens <b>through your microphone</b> while the chosen clip plays out loud, and writes captions from the speech. It cannot read files directly — play the clip through speakers, keep the room quiet, and expect to fix timings by dragging cues. Language support depends on your browser (Chrome works best; English, Urdu and more where supported).</p>
@@ -229,43 +169,192 @@ gtag('config', 'G-6K6K2BD7PW');
         </label>
         <button id="btnSpeech" class="btn" type="button">🎙 Start speech captions</button>
       </div>
-    </div>
+    </section>
 
-    <div class="card">
-      <h2>Text overlay</h2>
-      <button id="txtAdd" class="btn" type="button">+ Add title text at playhead</button>
-    </div>
-
-    <div class="card">
-      <h2>Selected item</h2>
-      <div id="inspector"><p class="hint">Click any clip, caption or text on the timeline to edit it here.</p></div>
-    </div>
-
-    <div class="card accent-card">
-      <h2>Export MP4</h2>
-      <label>Quality / shape
-        <select id="expPreset">
-          <option value="p720">HD 720p — 16:9</option>
-          <option value="p1080">Full HD 1080p — 16:9</option>
-          <option value="square">Square 1:1 (1080×1080)</option>
-          <option value="shorts">Shorts 9:16 (1080×1920)</option>
-        </select>
-      </label>
-      <label><input type="checkbox" id="expDuck" checked> Duck music under voices</label>
-      <label><input type="checkbox" id="expCaps" checked> Burn captions into the video</label>
-      <label>File name <input type="text" id="expName" value="cutmint-video.mp4"></label>
-      <button id="btnExport" class="btn primary big" type="button">Export MP4</button>
-      <div class="progress-wrap" id="expProgressWrap" style="display:none">
-        <div class="progress"><div class="bar" id="expBar"></div></div>
-        <p class="hint" id="expLabel"></p>
-        <button id="btnExpCancel" class="btn ghost" type="button">Cancel export</button>
+    <section class="tool-panel" data-panel="audio">
+      <p class="panel-title">Audio</p>
+      <div class="card">
+        <p class="panel-sub">Built-in music <span class="tag">free to use</span></p>
+        <p class="hint">Licensed loops by Kevin MacLeod (CC BY 4.0) — credit is in the app and the <a href="LICENCES.md">licences file</a>. You can also use your own music.</p>
+        <div id="musicLib"></div>
       </div>
-      <p class="hint">Rendering happens on your device — big projects on slow devices take a while. Keep this tab open.</p>
+      <div class="card">
+        <p class="panel-sub">Voiceover</p>
+        <p class="hint">Record a voiceover at the playhead with your microphone. It lands on the music track as your own audio clip. Nothing is uploaded.</p>
+        <button id="btnVoice" class="btn primary" type="button">● Record voiceover</button>
+        <p class="hint" id="voStatus"></p>
+      </div>
+      <div class="card">
+        <p class="panel-sub">Beat grid</p>
+        <p class="hint">Set the tempo of your music and cut points — splits, clip end trims, caption and music moves — snap to the beat. <b>The grid is off by default</b>: nothing snaps and nothing is drawn until you switch it on.</p>
+        <label>Tempo (BPM) <input type="number" id="beatBpm" value="120" min="30" max="300" step="1"></label>
+        <label>Grid offset (seconds) <input id="beatOffset" type="number" min="0" max="2" step="0.05" value="0"></label>
+        <p class="hint">The grid is anchored to the start of the timeline; the offset shifts it to line up with music that starts later.</p>
+        <div class="row-btns">
+          <button id="btnTapTempo" class="btn" type="button">Tap tempo</button>
+          <label class="inline-check"><input type="checkbox" id="beatOn"> Beat grid on — snap cuts to the beat</label>
+        </div>
+        <p class="hint" id="beatStatus">Beat grid: off (default). Your cuts stay exactly where you put them.</p>
+      </div>
+      <p class="hint">Music ducking under voices is an export setting — Export → Duck music.</p>
+    </section>
+
+    <section class="tool-panel" data-panel="effects">
+      <p class="panel-title">Effects</p>
+      <div class="card">
+        <p class="panel-sub">Transitions</p>
+        <p class="hint">Transitions belong to the selected clip. Pick a clip below, then set its transition in the inspector on the right.</p>
+        <div id="transClipList" class="cap-list"></div>
+      </div>
+      <div class="card">
+        <p class="panel-sub">Colour — selected clip</p>
+        <div id="fxBody">
+          <p class="panel-sub">Looks</p>
+          <div id="lookChips" class="chip-grid"></div>
+          <p class="panel-sub" style="margin-top:12px">Adjust</p>
+          <div id="adjSliders"></div>
+          <button id="btnAdjReset" class="btn" type="button">Reset colour</button>
+        </div>
+        <p class="hint" id="fxNoClip">Select a clip on the timeline to grade its colour.</p>
+      </div>
+    </section>
+
+    <section class="tool-panel" data-panel="canvas">
+      <p class="panel-title">Canvas</p>
+      <div class="card">
+        <p class="panel-sub">Canvas / export shape</p>
+        <label>Shape
+          <select id="expPreset">
+            <option value="p720">HD 720p — 16:9</option>
+            <option value="p1080">Full HD 1080p — 16:9</option>
+            <option value="square">Square 1:1 (1080×1080)</option>
+            <option value="shorts">Shorts 9:16 (1080×1920)</option>
+          </select>
+        </label>
+        <label class="inline-check"><input type="checkbox" id="guidesToggle" checked> Safe-zone guides (for the export shape)</label>
+        <p class="hint" id="shapeLabel"></p>
+        <p class="panel-sub" style="margin-top:12px">Canvas background</p>
+        <p class="hint">When your video does not fill the canvas, the empty bars show this background. Blur uses your own video, blurred.</p>
+        <label>Background
+          <select id="canvasBgSel">
+            <option value="black">Black bars</option>
+            <option value="blur">Blurred video</option>
+            <option value="color">Colour</option>
+          </select>
+        </label>
+        <label>Colour <input type="color" id="canvasColorInp" value="#000000"></label>
+        <p class="hint">Resolution is set by the shape above; file name and caption burn-in live under Export.</p>
+      </div>
+    </section>
+
+    <section class="tool-panel" data-panel="auto">
+      <p class="panel-title">Auto-Edit</p>
+      <div class="card accent-card">
+        <p class="panel-sub">★ Auto-Edit</p>
+        <p class="hint">CutMint analyses every video — the loud, moving, alive moments — finds the beat in your music, and builds the edit on the timeline. You can change everything afterwards.</p>
+        <label>Music
+          <select id="aeMusicSel"><option value="">No music</option></select>
+        </label>
+        <label>Target length
+          <select id="aeTargetSel">
+            <option value="30">Short — 30 seconds</option>
+            <option value="60" selected>Short — 60 seconds</option>
+            <option value="180">3 minutes</option>
+            <option value="full">Best of everything</option>
+          </select>
+        </label>
+        <p class="hint"><b>Warning:</b> Auto-Edit replaces the current timeline — your clips stay in the bin.</p>
+        <button id="btnAutoEdit" class="btn primary big" type="button">✦ Build my edit</button>
+      </div>
+      <div class="card">
+        <p class="panel-sub">Silence remover</p>
+        <p class="hint">One click cuts the silent, dead parts out of every clip on the timeline.</p>
+        <label>Keep padding (seconds) <input type="number" id="silPad" value="0.15" min="0" max="1" step="0.05"></label>
+        <button id="btnSilence" class="btn" type="button">Remove silence</button>
+        <p class="hint" id="silStatus"></p>
+      </div>
+    </section>
+
+    <section class="tool-panel" data-panel="export">
+      <p class="panel-title">Export</p>
+      <div class="card accent-card">
+        <p class="panel-sub">Export MP4</p>
+        <p class="hint" id="expShapeSummary"></p>
+        <label><input type="checkbox" id="expDuck" checked> Duck music under voices</label>
+        <label><input type="checkbox" id="expCaps" checked> Burn captions into the video</label>
+        <label>File name <input type="text" id="expName" value="cutmint-video.mp4"></label>
+        <button id="btnExport" class="btn primary big" type="button">Export MP4</button>
+        <div class="progress-wrap" id="expProgressWrap" style="display:none">
+          <div class="progress"><div class="bar" id="expBar"></div></div>
+          <p class="hint" id="expLabel"></p>
+          <button id="btnExpCancel" class="btn ghost" type="button">Cancel export</button>
+        </div>
+        <p class="hint">Rendering happens on your device — big projects on slow devices take a while. Keep this tab open.</p>
+      </div>
+    </section>
+  </div>
+
+  <section class="stage-zone">
+    <div class="stage-wrap">
+      <div class="stage" id="stage">
+        <div id="stageBg" aria-hidden="true"><video id="vidBg" playsinline muted preload="auto"></video><img id="imgBg" alt="" style="display:none"></div>
+        <video id="vidB" playsinline preload="auto"></video>
+        <video id="vidA" playsinline preload="auto"></video>
+        <img id="stageImg" alt="" style="display:none">
+        <div id="textOverlay" class="overlay text-overlay" style="display:none"></div>
+        <div id="capOverlay" class="overlay cap-overlay" style="display:none"></div>
+        <div id="safeGuides" class="safe-guides" aria-hidden="true"></div>
+        <div class="stage-empty" id="stageEmpty">Add clips to the timeline to preview your edit<span class="stage-empty-sub">or press Auto-Edit in the left rail</span></div>
+      </div>
     </div>
+    <div class="transport">
+      <button id="btnPlay" class="btn primary" type="button">▶ Play</button>
+      <span id="timeLabel" class="time-label">0:00.0 / 0:00.0</span>
+      <input type="range" id="seekBar" min="0" max="0" step="0.01" value="0" aria-label="Seek">
+    </div>
+  </section>
+
+  <aside class="inspector-zone">
+    <div class="insp-head">
+      <p class="panel-title" id="inspTitle">Selected item</p>
+      <span class="tag" id="inspChip" style="display:none"></span>
+      <button id="inspClose" class="btn ghost" type="button" aria-label="Close inspector">✕</button>
+    </div>
+    <div id="inspector"><p class="hint">Click any clip, caption or text on the timeline to edit it here.</p></div>
+    <p class="hint insp-tip">Tip: the tool panels are on the left; this side always shows what you selected.</p>
   </aside>
+
+  <div class="tl-dock">
+    <div class="tl-toolbar">
+      <button id="btnSplit" class="btn" type="button" title="Split the clip at the playhead">✂ Split</button>
+      <button id="btnDelete" class="btn" type="button" title="Delete the selected item">Delete</button>
+      <span id="tlSelLabel" class="tl-sel-label">Nothing selected</span>
+      <span class="tl-spacer"></span>
+      <button id="btnInspToggle" class="btn ghost" type="button">Inspector</button>
+      <span class="hint tl-hint">Drag to reorder · edges trim · ruler seeks</span>
+    </div>
+    <div id="timelineRoot" class="timeline-root"></div>
+  </div>
+
+  <div class="status-bar" id="statusBar" role="status"></div>
 </main>
 
-<div class="status-bar" id="statusBar" role="status"></div>
+<section class="intro">
+  <p class="eyebrow">Free browser video editor</p>
+  <h1>Turn your clips into a finished video — <span class="accent">free, in your browser.</span></h1>
+  <p class="sub">Drop in your clips — even 200 of them — and CutMint finds the best moments, cuts them to the beat of your music, and builds the edit for you. Then trim it by hand, add captions, and export an MP4. Your work auto-saves as a project on this device, so you can close the tab and finish later.</p>
+  <div class="badges">
+    <span>✓ Free</span><span>✓ No watermark</span><span>✓ No sign-up</span><span>✓ Files never leave your device</span><span>✓ Nothing is uploaded</span><span>✓ Projects saved on this device</span>
+  </div>
+  <div class="proof">
+    <div class="stat"><b>200</b><span>clips in one project</span></div>
+    <div class="stat"><b>4</b><span>export shapes — 720p, 1080p, 1:1, 9:16</span></div>
+    <div class="stat"><b>10</b><span>built-in music loops, free to use</span></div>
+    <div class="stat"><b>0</b><span>files uploaded, ever</span></div>
+  </div>
+</section>
+
+<div class="ad-slot leader-slot" data-slot="page-top"></div>
 
 <section class="explainer">
  <div class="band-in">
@@ -301,7 +390,7 @@ gtag('config', 'G-6K6K2BD7PW');
 </section>
 <footer>
   <p><b>CutMint</b> — a free browser video editor. Part of the WebMint family.</p>
-  <p>Built-in music: “Carefree”, “Chill Wave”, “Call to Adventure”, “Bit Quest”, “Airport Lounge”, “Cut and Run” by Kevin MacLeod (incompetech.com), licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Video engine: FFmpeg (LGPL/GPL) via FFmpeg.wasm. See <a href="LICENCES.md">LICENCES</a>.</p>
+  <p>Built-in music: “Carefree”, “Chill Wave”, “Call to Adventure”, “Bit Quest”, “Airport Lounge”, “Cut and Run”, “Aces High”, “Big Mojo”, “Ice Flow”, “Take the Lead” by Kevin MacLeod (incompetech.com), licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Video engine: FFmpeg (LGPL/GPL) via FFmpeg.wasm. See <a href="LICENCES.md">LICENCES</a>.</p>
   <p><a href="how-it-works/">How it works</a> · <a href="auto-edit/">Auto-Edit guide</a> · <a href="privacy/">Privacy</a> · <a href="/#all-our-websites">All our websites</a> · <a href="https://araplhn.org/4/3d489432820a54451eb9d65c98808cec" target="_blank" rel="sponsored noopener">Sponsored</a></p>
 </footer>
 

@@ -9,9 +9,11 @@
    block in runExport. */
 import { S, mediaById, clipLen } from './state.js';
 import { clamp } from './core.js';
-import { segmentArgs, joinArgs, finalPassArgs, PRESETS } from './ffargs.js';
+import { segmentArgs, joinArgs, finalPassArgs, expandSpeedCurve, PRESETS } from './ffargs.js';
 import * as ffw from './ffwrap.js';
 import { mediaBytes } from './analysis.js';
+import { captionFramePlan, drawWordCaptionPng } from './captions.js';
+import { drawStyledTextPng } from './textstyles.js';
 
 function extOf(name, fallback) {
   const e = (String(name).split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -77,7 +79,7 @@ function drawTextPng(tx, W, H) {
 }
 
 export async function runExport({ preset, burnCaptions, duck, filename, ui }) {
-  const { W, H } = PRESETS[preset];
+  const { w: W, h: H } = PRESETS[preset]; // PRESETS keys are lowercase w/h — the old {W,H} destructure was undefined, making every caption/text PNG a 0x0 canvas (toBlob -> null crash in the browser export path)
   const setP = (frac, label) => ui.progress(clamp(frac, 0, 1), label);
   const totalDur = S.clips.reduce((a, c) => a + clipLen(c), 0);
   if (!totalDur) throw new Error('The timeline is empty — add clips first.');
@@ -102,22 +104,34 @@ export async function runExport({ preset, burnCaptions, duck, filename, ui }) {
       setP(0.03 + 0.05 * (n / usedMedia.length), 'Preparing ' + m.name + '…');
     }
 
-    // 2) segments
+    // 2) segments — a clip with a speed curve expands into
+    // constant-speed sub-segments (ffargs.expandSpeedCurve; the
+    // expansion is duration-normalised, so the joined duration and
+    // every later caption/text time stay exactly as the timeline
+    // shows). The clip's transition lives on its LAST sub-segment.
     const segInfos = [];
-    for (let i = 0; i < S.clips.length; i++) {
-      const clip = S.clips[i];
+    const renderJobs = [];
+    S.clips.forEach((clip, ci) => {
+      const subs = expandSpeedCurve(clip);
+      subs.forEach((sub, si) => renderJobs.push({ sub, clip, ci, last: si === subs.length - 1 }));
+    });
+    for (let j = 0; j < renderJobs.length; j++) {
+      const { sub, clip, ci, last } = renderJobs[j];
       const m = mediaById(clip.mediaId);
-      const out = `seg${i}.mp4`;
-      setP(0.08 + 0.55 * (i / S.clips.length), `Rendering clip ${i + 1} of ${S.clips.length}…`);
-      let segDone = false;
+      const out = `seg${j}.mp4`;
+      setP(0.08 + 0.55 * (j / renderJobs.length), `Rendering clip ${ci + 1} of ${S.clips.length}…`);
       ffw.setProgress(({ time }) => {
-        const len = clipLen(clip);
-        if (len > 0) setP(0.08 + 0.55 * ((i + Math.min(1, time / 1e6 / len)) / S.clips.length), `Rendering clip ${i + 1} of ${S.clips.length}…`);
+        const len = clipLen(sub);
+        if (len > 0) setP(0.08 + 0.55 * ((j + Math.min(1, time / 1e6 / len)) / renderJobs.length), `Rendering clip ${ci + 1} of ${S.clips.length}…`);
       });
-      await ffw.exec(segmentArgs(clip, { kind: m.kind, hasAudio: m.hasAudio !== false }, mediaIndex.get(clip.mediaId), out, preset));
-      segDone = true;
+      await ffw.exec(segmentArgs(sub, { kind: m.kind, hasAudio: m.hasAudio !== false, w: m.w, h: m.h }, mediaIndex.get(clip.mediaId), out, preset,
+        { canvasBg: S.canvasBg, canvasColor: S.canvasColor }));
       written.push(out);
-      segInfos.push({ name: out, len: clipLen(clip), transitionOut: clip.transitionOut, transitionDur: clip.transitionDur });
+      segInfos.push({
+        name: out, len: clipLen(sub),
+        transitionOut: last ? clip.transitionOut : 'none',
+        transitionDur: last ? clip.transitionDur : 0
+      });
     }
     ffw.setProgress(null);
 
@@ -147,18 +161,29 @@ export async function runExport({ preset, burnCaptions, duck, filename, ui }) {
        which uses its own path and a libass with real fonts.) */
     const assName = null;
     const captionPngs = [], textPngs = [];
-    const captionsTruncated = !!(burnCaptions && S.captions.length > 200);
+    /* Frame plan (captions.js): plain cues -> one PNG via drawCaptionPng
+       (unchanged path); word-timed cues -> one PNG PER WORD via
+       drawWordCaptionPng with that word highlighted. Word frames are
+       capped by the plan (240) and truncation is reported, never silent. */
+    let captionsTruncated = false;
     if (burnCaptions && S.captions.length) {
-      for (let i = 0; i < S.captions.length && i < 200; i++) {
+      const plan = captionFramePlan(S.captions.slice(0, 200));
+      captionsTruncated = plan.truncated || S.captions.length > 200;
+      for (let i = 0; i < plan.frames.length; i++) {
+        const f = plan.frames[i];
+        const cue = S.captions[f.cueIndex];
         const name = `cap${i}.png`;
-        await write(name, await drawCaptionPng(S.captions[i], S.capStyle, W, H));
-        captionPngs.push({ name, start: S.captions[i].start, end: S.captions[i].end });
+        await write(name, f.plain
+          ? await drawCaptionPng(cue, S.capStyle, W, H)
+          : await drawWordCaptionPng(cue, f.activeWordIndex, S.capStyle, W, H));
+        captionPngs.push({ name, start: f.start, end: f.end });
       }
     }
     for (let i = 0; i < S.texts.length; i++) {
       const name = `txt${i}.png`;
-      await write(name, await drawTextPng(S.texts[i], W, H));
-      textPngs.push({ name, start: S.texts[i].start, end: S.texts[i].end });
+      const tx = S.texts[i];
+      await write(name, tx.styleId ? await drawStyledTextPng(tx, W, H) : await drawTextPng(tx, W, H));
+      textPngs.push({ name, start: tx.start, end: tx.end, anim: (tx.anim && typeof tx.anim === 'object') ? tx.anim : null });
     }
     const fp = finalPassArgs({ base: current, music, assName, captionPngs, textPngs, duck }, 'final.mp4', joinedDur);
     if (fp) {
@@ -190,7 +215,7 @@ export async function runExport({ preset, burnCaptions, duck, filename, ui }) {
     } catch (e) { /* storage or popups unavailable — download already underway */ }
     setTimeout(() => URL.revokeObjectURL(a.href), 8000);
     if (captionsTruncated) {
-      setP(1, `Done — your MP4 is downloading. Warning: only the first 200 of ${S.captions.length} captions were burned in.`);
+      setP(1, `Done — your MP4 is downloading. Warning: some caption frames were not burned in (200-cue / 240-word-frame caps) — split the project to include them all.`);
     } else {
       setP(1, 'Done — your MP4 is downloading.');
     }

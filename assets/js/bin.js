@@ -11,7 +11,11 @@ export const BUILTIN_MUSIC = [
   { name: 'Call to Adventure — Kevin MacLeod', file: 'call-to-adventure-loop.mp3', mood: 'Epic' },
   { name: 'Bit Quest — Kevin MacLeod', file: 'bit-quest-loop.mp3', mood: 'Energetic' },
   { name: 'Airport Lounge — Kevin MacLeod', file: 'airport-lounge-loop.mp3', mood: 'Calm' },
-  { name: 'Cut and Run — Kevin MacLeod', file: 'cut-and-run-loop.mp3', mood: 'Driving' }
+  { name: 'Cut and Run — Kevin MacLeod', file: 'cut-and-run-loop.mp3', mood: 'Driving' },
+  { name: 'Aces High — Kevin MacLeod', file: 'aces-high-loop.mp3', mood: 'Energetic' },
+  { name: 'Big Mojo — Kevin MacLeod', file: 'big-mojo-loop.mp3', mood: 'Groovy' },
+  { name: 'Ice Flow — Kevin MacLeod', file: 'ice-flow-loop.mp3', mood: 'Chill' },
+  { name: 'Take the Lead — Kevin MacLeod', file: 'take-the-lead-loop.mp3', mood: 'Funky' }
 ];
 
 function kindOf(file) {

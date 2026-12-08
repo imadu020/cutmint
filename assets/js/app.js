@@ -1,5 +1,5 @@
 /* CutMint app boot + wiring. */
-import { S, files, uid, changed, onChange, load, resetProject, mediaById, clipLen, clipStarts, timelineDuration, audioSpan, listSavedProjects, openProject, deleteSavedProject, exportBundleText, importBundleText, persistOk } from './state.js';
+import { S, files, uid, changed, onChange, load, resetProject, mediaById, clipLen, clipStarts, timelineDuration, audioSpan, listSavedProjects, openProject, deleteSavedProject, exportBundleText, importBundleText, persistOk, clipCurveExportOnly } from './state.js';
 import { clamp, fmtTime } from './core.js';
 import { PRESETS, safeZoneRects } from './ffargs.js';
 import { snapCut, bpmFromTaps, validBpm } from './beatgrid.js';
@@ -10,6 +10,7 @@ import { addFiles, renderBin, BUILTIN_MUSIC } from './bin.js';
 import { renderCaptionsPanel, wireCaptionsPanel, startSpeechCaptions, speechAvailable } from './captions.js';
 import { runAutoEdit, removeSilence, TARGETS } from './autoedit.js';
 import { runExport } from './export.js';
+import { initShell } from './shell.js';
 import * as ffw from './ffwrap.js';
 
 const $ = (s) => document.querySelector(s);
@@ -17,6 +18,7 @@ const statusEl = $('#statusBar');
 let statusTimer = null;
 export function status(msg) {
   statusEl.textContent = msg;
+  statusEl.title = msg;
   clearTimeout(statusTimer);
   statusTimer = setTimeout(() => { statusEl.textContent = ''; }, 9000);
 }
@@ -47,7 +49,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 /* ---------- bin ---------- */
-const binRoot = document.querySelector('.bin-col');
+const binRoot = document;
 $('#filePick').addEventListener('change', async (e) => { await addFiles(e.target.files, status); e.target.value = ''; });
 for (const ev of ['dragover', 'dragleave', 'drop']) {
   window.addEventListener(ev, (e) => {
@@ -95,7 +97,7 @@ $('#btnSplit').addEventListener('click', () => {
 });
 
 /* ---------- captions / text ---------- */
-wireCaptionsPanel(document.querySelector('.tools-col'), preview, status);
+wireCaptionsPanel(document, preview, status);
 $('#txtAdd').addEventListener('click', () => {
   const t = preview.t;
   const x = { id: uid('x'), start: Math.round(t * 10) / 10, end: Math.round((t + 3) * 10) / 10, text: 'Your title', pos: 'middle', size: 46, color: '#FFFFFF' };
@@ -255,6 +257,7 @@ function renderProjects() {
 }
 
 /* ---------- inspector ---------- */
+function presetIsCrop() { const p = ($('#expPreset') || {}).value || S.exportPreset; return p === 'shorts' || p === 'square'; }
 function num(v, d = 2) { return Math.round(v * 100) / 100; }
 function renderInspector() {
   const el = $('#inspector');
@@ -280,6 +283,12 @@ function renderInspector() {
         </select></label>
       <label>Transition (s)<input type="number" id="iTransDur" step="0.1" min="0.1" max="2" value="${c.transitionDur || 0.5}"></label>
       </div>
+      <label>Speed curve
+        <select id="iCurve">${[['none','None — constant speed'],['montage','Montage'],['hero','Hero'],['bullet','Bullet'],['jumpcut','Jump cut'],['flashin','Flash in'],['flashout','Flash out']].map(([v,l]) => `<option value="${v}"${(c.speedCurve || 'none') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      ${clipCurveExportOnly(c) ? '<p class="hint curve-badge" id="curveBadge">⚠ Curve applies on export — the preview plays at one speed and cannot show the curve, but the timeline length stays truthful.</p>' : ''}
+      ${(presetIsCrop() ? `<label>Focus X<input type="range" id="iFocusX" min="0" max="1" step="0.01" value="${c.focusX ?? 0.5}"></label>
+      <label>Focus Y<input type="range" id="iFocusY" min="0" max="1" step="0.01" value="${c.focusY ?? 0.5}"></label>
+      <label>Zoom<input type="range" id="iZoom" min="1" max="2" step="0.05" value="${c.zoom ?? 1}"></label>` : '')}
       <label><input type="checkbox" id="iMute"${c.muted ? ' checked' : ''}> Mute clip audio</label>
       <button class="btn" id="iDel" type="button">Delete clip</button>`;
     bind('iIn', 'change', e => { c.in = clamp(+e.target.value || 0, 0, c.out - 0.2); changed(); });
@@ -287,6 +296,10 @@ function renderInspector() {
     bind('iVol', 'input', e => { c.volume = +e.target.value; preview.render(preview.t); changed(); });
     bind('iMute', 'change', e => { c.muted = e.target.checked; changed(); });
     bind('iSpeed', 'change', e => { c.speed = +e.target.value; changed(); });
+    bind('iCurve', 'change', e => { c.speedCurve = e.target.value === 'none' ? null : e.target.value; changed(); });
+    bind('iFocusX', 'input', e => { c.focusX = +e.target.value; preview.render(preview.t); changed(); });
+    bind('iFocusY', 'input', e => { c.focusY = +e.target.value; preview.render(preview.t); changed(); });
+    bind('iZoom', 'input', e => { c.zoom = +e.target.value; preview.render(preview.t); changed(); });
     bind('iTrans', 'change', e => { c.transitionOut = e.target.value; changed(); });
     bind('iTransDur', 'change', e => { c.transitionDur = clamp(+e.target.value || 0.5, 0.1, 2); changed(); });
     bind('iDel', 'click', deleteSelected);
@@ -330,7 +343,11 @@ function renderInspector() {
         <select id="iPos">${['top', 'middle', 'bottom'].map(p => `<option value="${p}"${x.pos === p ? ' selected' : ''}>${p}</option>`).join('')}</select></label>
       <label>Size<input type="range" id="iSize" min="24" max="90" value="${x.size}"></label>
       <label>Colour<input type="color" id="iColor" value="${x.color}"></label>
+      <label>Animation
+        <select id="iAnimType">${[['none','None'],['fade','Fade in/out'],['slide-up','Slide up'],['slide-down','Slide down'],['zoom-in','Zoom in']].map(([v,l]) => `<option value="${v}"${((x.anim && x.anim.type) || 'none') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label>Anim length (s)<input type="number" id="iAnimDur" step="0.1" min="0.05" max="5" value="${(x.anim && x.anim.dur) || 0.4}"></label>
       </div>
+      ${x.styleId ? '<p class="hint">Style: ' + escapeHtml(x.styleId) + ' (Text panel changes it)</p>' : ''}
       <button class="btn" id="iDel" type="button">Delete text</button>`;
     bind('iText', 'change', e => { x.text = e.target.value; changed(); });
     bind('iStart', 'change', e => { x.start = Math.max(0, +e.target.value || 0); changed(); });
@@ -338,6 +355,15 @@ function renderInspector() {
     bind('iPos', 'change', e => { x.pos = e.target.value; changed(); });
     bind('iSize', 'input', e => { x.size = +e.target.value; preview.render(preview.t); changed(); });
     bind('iColor', 'input', e => { x.color = e.target.value; preview.render(preview.t); changed(); });
+    const bindAnim = () => {
+      const t = el.querySelector('#iAnimType'); const d = el.querySelector('#iAnimDur');
+      if (!t) return;
+      if (t.value === 'none') x.anim = undefined;
+      else x.anim = { type: t.value, dur: Math.min(5, Math.max(0.05, +((d && d.value) || 0.4))) };
+      changed();
+    };
+    bind('iAnimType', 'change', bindAnim);
+    bind('iAnimDur', 'change', bindAnim);
     bind('iDel', 'click', deleteSelected);
   }
 }
@@ -359,8 +385,18 @@ function updateStageShape() {
   const dims = PRESETS[preset] || PRESETS.p720;
   const stage = $('#stage');
   stage.style.aspectRatio = dims.w + ' / ' + dims.h;
-  stage.style.maxWidth = dims.h > dims.w ? '400px' : dims.h === dims.w ? '560px' : '';
-  stage.style.margin = '0 auto';
+  /* Exact letterbox inside .stage-wrap (LAYOUT_SPEC §2.5): size the
+     stage from the wrapper box so it never exceeds the zone, on any
+     preset. Replaces the old 400px/560px maxWidth hacks. */
+  const wrap = stage.parentElement;
+  const pw = Math.max(0, wrap.clientWidth - 24), ph = Math.max(0, wrap.clientHeight - 24);
+  if (pw > 0 && ph > 0) {
+    const w = Math.min(pw, ph * dims.w / dims.h);
+    stage.style.width = Math.floor(w) + 'px';
+    stage.style.height = Math.floor(w * dims.h / dims.w) + 'px';
+  }
+  stage.style.maxWidth = '';
+  stage.style.margin = '';
   const crop = preset === 'shorts' || preset === 'square';
   stage.dataset.fit = crop ? 'crop' : 'pad';
   $('#shapeLabel').textContent = 'Preview shape: ' + dims.label + ' — export renders exactly ' + dims.w + '×' + dims.h +
@@ -376,6 +412,7 @@ function updateStageShape() {
   }
 }
 $('#expPreset').addEventListener('change', () => { updateStageShape(); changed(); });
+if (window.ResizeObserver) new ResizeObserver(() => updateStageShape()).observe($('#stage').parentElement);
 $('#guidesToggle').addEventListener('change', updateStageShape);
 
 /* ---------- beat grid ---------- */
@@ -460,7 +497,7 @@ function renderAll() {
   timeline.render();
   if (!$('#inspector').contains(ae)) renderInspector();
   const capCard = $('#capList');
-  if (capCard && !capCard.closest('.card').contains(ae)) renderCaptionsPanel(document.querySelector('.tools-col'), preview, status);
+  if (capCard && !capCard.closest('.card').contains(ae)) renderCaptionsPanel(document, preview, status);
   refreshAeMusic();
   refreshSpeechClips();
   const expSel = $('#expPreset');
@@ -472,6 +509,9 @@ function renderAll() {
   preview.render(preview.t);
 }
 onChange(renderAll);
+
+/* ---------- shell ---------- */
+initShell({ preview, status });
 
 /* ---------- boot ---------- */
 const restored = load();

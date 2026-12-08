@@ -141,5 +141,83 @@ ff(join2.args);
 const probe2 = JSON.parse(run('ffprobe', ['-v', 'error', '-show_format', '-of', 'json', 'joined2.mp4']).toString());
 check('render: concat path renders, duration = sum of segments', join2.mode === 'concat' && Math.abs(parseFloat(probe2.format.duration) - pickDur) <= 0.6, probe2.format.duration + 's');
 
+/* ---------- 5. Engine upgrades (Worker B) ---------- */
+import * as FL from '../assets/js/filters.js';
+const pxAt = (file, t, x, y) => {
+  const raw = run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-ss', String(t), '-i', file, '-vf', `crop=1:1:${x}:${y},format=rgb24`, '-frames:v', '1', '-f', 'rawvideo', '-']);
+  return [raw[0], raw[1], raw[2]];
+};
+// solid saturated colour clip with audio (adj ground truth)
+ff(['-f', 'lavfi', '-i', 'color=c=0xC86432:size=640x360:rate=30:duration=4',
+    '-f', 'lavfi', '-i', "aevalsrc='0.4*sin(2*PI*440*t)':s=48000:duration=4",
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', 'color.mp4']);
+const colClip = { in: 0, out: 4, speed: 1, volume: 1 };
+ff(F.segmentArgs(colClip, { kind: 'video', hasAudio: true }, 'color.mp4', 'seg_neutral.mp4', 'p720'));
+ff(F.segmentArgs({ ...colClip, adj: { saturation: 0 } }, { kind: 'video', hasAudio: true }, 'color.mp4', 'seg_mono.mp4', 'p720'));
+ff(F.segmentArgs({ ...colClip, adj: FL.LOOKS['Drama'] }, { kind: 'video', hasAudio: true }, 'color.mp4', 'seg_drama.mp4', 'p720'));
+const pN = pxAt('seg_neutral.mp4', 1, 640, 360), pM = pxAt('seg_mono.mp4', 1, 640, 360), pD = pxAt('seg_drama.mp4', 1, 640, 360);
+check('adj: neutral export keeps the saturated colour (R>>B)', pN[0] > 150 && pN[2] < 110, JSON.stringify(pN));
+check('adj: saturation=0 export is grey (channels within 12)', Math.max(...pM) - Math.min(...pM) <= 12, JSON.stringify(pM));
+const maeAdj = (Math.abs(pN[0] - pM[0]) + Math.abs(pN[1] - pM[1]) + Math.abs(pN[2] - pM[2])) / 3;
+check('adj: adjusted export measurably differs from neutral (MAE > 10)', maeAdj > 10, 'MAE=' + maeAdj.toFixed(2));
+check('adj: Drama look export differs from neutral too', JSON.stringify(pD) !== JSON.stringify(pN), JSON.stringify(pD));
+
+// speed curve: hero curve over a 6 s clip must join back to ~6 s
+const curveClip = { in: 0, out: 6, speed: 1, speedCurve: 'hero', volume: 1 };
+const subs = F.expandSpeedCurve(curveClip);
+const cSegs = [];
+subs.forEach((s, i) => {
+  const out = `cseg${i}.mp4`;
+  ff(F.segmentArgs(s, { kind: 'video', hasAudio: true }, 'clipB.mp4', out, 'p720'));
+  cSegs.push({ name: out, len: (s.out - s.in) / s.speed, transitionOut: 'none' });
+});
+fs.writeFileSync(path.join(W, 'clist.txt'), cSegs.map(s => `file '${s.name}'`).join('\n'));
+const cJoin = F.joinArgs(cSegs, 'curve.mp4', 'clist.txt');
+ff(cJoin.args);
+const cProbe = JSON.parse(run('ffprobe', ['-v', 'error', '-show_format', '-of', 'json', 'curve.mp4']).toString());
+check('curve: hero-curve export duration = constant-speed equivalent (±0.25s)', Math.abs(parseFloat(cProbe.format.duration) - 6) <= 0.25, cProbe.format.duration + 's from ' + subs.length + ' slices');
+
+// canvas blur background: portrait teal source into 16:9 — bars must be teal, not black
+ff(['-f', 'lavfi', '-i', 'color=c=teal:size=360x640:rate=30:duration=3',
+    '-f', 'lavfi', '-i', "aevalsrc='0.4*sin(2*PI*330*t)':s=48000:duration=3",
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', 'port.mp4']);
+const portClip = { in: 0, out: 3, speed: 1, volume: 1 };
+ff(F.segmentArgs(portClip, { kind: 'video', hasAudio: true, w: 360, h: 640 }, 'port.mp4', 'seg_black.mp4', 'p720'));
+ff(F.segmentArgs(portClip, { kind: 'video', hasAudio: true, w: 360, h: 640 }, 'port.mp4', 'seg_blur.mp4', 'p720', { canvasBg: 'blur' }));
+ff(F.segmentArgs(portClip, { kind: 'video', hasAudio: true, w: 360, h: 640 }, 'port.mp4', 'seg_colbg.mp4', 'p720', { canvasBg: 'color', canvasColor: '#FF8800' }));
+const barBlack = pxAt('seg_black.mp4', 1, 10, 360), barBlur = pxAt('seg_blur.mp4', 1, 10, 360), barCol = pxAt('seg_colbg.mp4', 1, 10, 360);
+check('canvas: default bars are black', Math.max(...barBlack) <= 12, JSON.stringify(barBlack));
+check('canvas: blur bars are non-black (teal bleed)', barBlur[1] > 60 && barBlur[2] > 60, JSON.stringify(barBlur));
+check('canvas: colour bars are the chosen colour', barCol[0] > 200 && barCol[1] > 80 && barCol[1] < 190 && barCol[2] < 60, JSON.stringify(barCol));
+
+// PNG caption path (the GOLD browser path): numeric MAE over the caption region
+ff(['-f', 'lavfi', '-i', 'color=c=black@0.0:size=1280x720,format=rgba', '-f', 'lavfi', '-i', 'color=c=white:size=600x70,format=rgba', '-filter_complex', '[0:v][1:v]overlay=340:580', '-frames:v', '1', 'cap0.png']);
+const fpPng = F.finalPassArgs({ base: 'joined2.mp4', captionPngs: [{ name: 'cap0.png', start: 0.3, end: 2.8 }] }, 'final_png.mp4', join2.duration);
+ff(fpPng);
+const regionMae = (f1, f2, t) => {
+  const grab = (f) => run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-ss', String(t), '-i', f, '-vf', 'crop=1280:200:0:520,format=rgb24', '-frames:v', '1', '-f', 'rawvideo', '-']);
+  const a = grab(f1), b = grab(f2);
+  let s = 0; for (let i = 0; i < Math.min(a.length, b.length); i++) s += Math.abs(a[i] - b[i]);
+  return s / Math.min(a.length, b.length);
+};
+const maeCap = regionMae('final_png.mp4', 'joined2.mp4', 1.5);
+check('captions: PNG-overlay burn-in still lands (region MAE > 1)', maeCap > 1, 'MAE=' + maeCap.toFixed(2));
+
+// text animation: fade-in PNG must be faint at window start, solid later
+const fpAnim = F.finalPassArgs({ base: 'joined2.mp4', textPngs: [{ name: 'cap0.png', start: 1, end: 5, anim: { type: 'fade', dur: 1 } }] }, 'final_anim.mp4', join2.duration);
+ff(fpAnim);
+const maeEarly = regionMae('final_anim.mp4', 'joined2.mp4', 1.1), maeLate = regionMae('final_anim.mp4', 'joined2.mp4', 3);
+check('text anim: fade-in is faint early, solid later', maeLate > maeEarly * 3 && maeLate > 1, `early MAE=${maeEarly.toFixed(2)} late MAE=${maeLate.toFixed(2)}`);
+// slide + zoom variants render end-to-end
+for (const type of ['slide-up', 'slide-down', 'zoom-in']) {
+  const fpA = F.finalPassArgs({ base: 'joined2.mp4', textPngs: [{ name: 'cap0.png', start: 0.5, end: 3, anim: { type, dur: 0.5 } }] }, 'final_' + type + '.mp4', join2.duration);
+  ff(fpA);
+  check('text anim: ' + type + ' renders', fs.statSync(path.join(W, 'final_' + type + '.mp4')).size > 10000);
+}
+
+// faststart: moov atom must precede mdat in the final export
+const fbuf = fs.readFileSync(path.join(W, 'final.mp4'));
+check('faststart: moov before mdat in final.mp4', fbuf.indexOf('moov') > 0 && fbuf.indexOf('moov') < fbuf.indexOf('mdat'), 'moov@' + fbuf.indexOf('moov') + ' mdat@' + fbuf.indexOf('mdat'));
+
 console.log(`\nEXPORT PROOF: ${pass} passed, ${fail} failed — output at ${W}/final.mp4`);
 process.exit(fail ? 1 : 0);

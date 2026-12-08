@@ -2,6 +2,7 @@
    The browser export feeds these exact argument arrays to FFmpeg.wasm;
    the Node/CLI proof runs the same arrays through system ffmpeg. */
 import { clamp } from './core.js';
+import { adjToFfmpeg, isNeutralAdj } from './filters.js';
 
 export const PRESETS = {
   p720:  { w: 1280, h: 720,  label: 'HD 720p — 16:9' },
@@ -35,13 +36,104 @@ export function safeZoneRects(preset) {
   return rects;
 }
 
+/* ---------- Per-clip focus crop (fit=crop presets only) ----------
+   The crop window is the largest rectangle with the TARGET aspect
+   inside the source, divided by zoom (1..2), positioned so the focus
+   point (focusX/focusY, 0..1) sits as close to the window centre as
+   the source edges allow; dimensions/positions are even-rounded for
+   libx264. Pure maths — unit-tested, and the preview parity rule is:
+   CSS object-position = `${focusX*100}% ${focusY*100}%` with a
+   transform scale(zoom) centred on the same percentages (the shell
+   mirrors this; object-position % has exactly the "slide the window
+   across the slack" semantics used here). */
+export function focusCropWindow(srcW, srcH, targetW, targetH, focusX = 0.5, focusY = 0.5, zoom = 1) {
+  const fx = clamp(Number.isFinite(+focusX) ? +focusX : 0.5, 0, 1);
+  const fy = clamp(Number.isFinite(+focusY) ? +focusY : 0.5, 0, 1);
+  const z = clamp(Number.isFinite(+zoom) ? +zoom : 1, 1, 2);
+  const tAR = targetW / targetH;
+  let w, h;
+  if (srcW / srcH > tAR) { h = srcH / z; w = h * tAR; }
+  else { w = srcW / z; h = w / tAR; }
+  w = Math.max(2, Math.floor(w / 2) * 2); h = Math.max(2, Math.floor(h / 2) * 2);
+  const even = (v, max) => Math.min(max, Math.max(0, Math.floor(v / 2) * 2));
+  return {
+    w, h,
+    x: even(fx * srcW - w / 2, srcW - w),
+    y: even(fy * srcH - h / 2, srcH - h)
+  };
+}
+
+/* Does fitting srcW×srcH into the preset leave bars? (Canvas
+   backgrounds only apply when it does.) */
+export function fitLetterboxes(srcW, srcH, preset) {
+  if (!srcW || !srcH) return false;
+  const { w, h } = PRESETS[preset] || PRESETS.p720;
+  return Math.abs(srcW / srcH - w / h) > 0.01;
+}
+
+/* Geometry of the fitted foreground inside the canvas, as fractions
+   of the canvas — the maths the shell mirrors for canvas preview:
+   the foreground rect below is object-fit:contain centred; the blur
+   background layer is the same source with object-fit:cover +
+   CSS filter blur(40px) brightness(0.9) (CSS blur px are not gblur
+   sigma — visually equivalent at these sizes, not pixel-identical);
+   the colour background is a plain canvasColor fill behind the
+   contain-fitted frame. */
+export function canvasFitMath(srcW, srcH, preset) {
+  const { w, h } = PRESETS[preset] || PRESETS.p720;
+  const scale = Math.min(w / (srcW || w), h / (srcH || h));
+  const fw = (srcW || w) * scale, fh = (srcH || h) * scale;
+  return {
+    letterboxed: fitLetterboxes(srcW, srcH, preset),
+    fg: { x: (w - fw) / 2 / w, y: (h - fh) / 2 / h, w: fw / w, h: fh / h }
+  };
+}
+
+function hexColor(c, fallback = 'black') {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(c || ''));
+  return m ? '0x' + m[1].toUpperCase() : fallback;
+}
+
 /* Video filter that fits source into the preset frame.
    Landscape presets: scale down + pad (letterbox).
-   Shorts + Square: scale + centre-crop to fill the frame. */
-export function fitFilter(preset) {
+   Shorts + Square: scale + centre-crop to fill the frame.
+   opts (all optional; defaults reproduce the historical string
+   byte-for-byte):
+     canvasBg 'black'|'blur'|'color', canvasColor '#RRGGBB' —
+       pad-mode only, and 'blur'/'color' only replace the bars.
+     focusX/focusY (0..1) + zoom (1..2) — crop-mode only.
+     srcW/srcH — source dimensions, used to decide whether the fit
+       actually letterboxes (blur/color are skipped when it doesn't). */
+export function fitFilter(preset, opts = {}) {
   const { w, h } = PRESETS[preset];
   if (preset === 'shorts' || preset === 'square') {
-    return `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,fps=30,format=yuv420p`;
+    const fx = clamp(Number.isFinite(+opts.focusX) ? +opts.focusX : 0.5, 0, 1);
+    const fy = clamp(Number.isFinite(+opts.focusY) ? +opts.focusY : 0.5, 0, 1);
+    const z = clamp(Number.isFinite(+opts.zoom) ? +opts.zoom : 1, 1, 2);
+    if (fx === 0.5 && fy === 0.5 && z === 1) {
+      return `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,fps=30,format=yuv420p`;
+    }
+    const parts = [];
+    if (z > 1) {
+      // Shrink the field of view around the focus point first.
+      parts.push(`crop=w='iw/${z}':h='ih/${z}':x='min(max(${fx}*iw-iw/${z}/2\\,0)\\,iw-iw/${z})':y='min(max(${fy}*ih-ih/${z}/2\\,0)\\,ih-ih/${z})'`);
+    }
+    // After the cover-scale, (iw-w)/(ih-h) is the slack; focus picks
+    // the point of the crop window inside it — object-position %.
+    parts.push(`scale=${w}:${h}:force_original_aspect_ratio=increase`);
+    parts.push(`crop=${w}:${h}:'(iw-${w})*${fx}':'(ih-${h})*${fy}'`);
+    parts.push('setsar=1', 'fps=30', 'format=yuv420p');
+    return parts.join(',');
+  }
+  const bg = opts.canvasBg || 'black';
+  const letterboxed = opts.srcW && opts.srcH ? fitLetterboxes(opts.srcW, opts.srcH, preset) : true;
+  if (bg === 'blur' && letterboxed) {
+    // Blurred stretched copy behind the fitted frame. This is a
+    // filtergraph (split/overlay) passed as -vf — verified shape.
+    return `split=2[cmbg][cmfg];[cmbg]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},gblur=sigma=40[cmbg2];[cmfg]scale=${w}:${h}:force_original_aspect_ratio=decrease[cmfg2];[cmbg2][cmfg2]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30,format=yuv420p`;
+  }
+  if (bg === 'color' && letterboxed) {
+    return `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=${hexColor(opts.canvasColor)},setsar=1,fps=30,format=yuv420p`;
   }
   return `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p`;
 }
@@ -56,12 +148,114 @@ function atempoChain(speed) {
   return parts.join(',');
 }
 
+/* ---------- Speed curves (CapCut velocity presets) ----------
+   A curve is a RELATIVE speed profile r(u) over the clip's source
+   span (u = 0..1), sampled at CURVE_SLICES piecewise-constant slices.
+   The profile is NORMALISED so the total output duration equals the
+   constant-speed equivalent (out-in)/clip.speed exactly (before
+   frame quantisation): scaling every r by k divides the duration by
+   k, so k = rawDuration / targetDuration. Timeline maths therefore
+   never changes when a curve is applied — clipLen() stays truthful.
+   Preview CANNOT mirror this truthfully (the dual-player preview
+   plays one clip at one playbackRate), so state.js exposes
+   clipCurveExportOnly(clip) for the UI to badge "curve applies on
+   export". Do not fake a preview. */
+export const CURVE_SLICES = 10;
+export const CURVE_PROFILES = Object.freeze({
+  montage:  [0.7, 1.4, 2.0, 1.4, 0.7, 0.7, 1.4, 2.0, 1.4, 0.7],
+  hero:     [2.0, 1.6, 1.2, 0.9, 0.6, 0.45, 0.35, 0.3, 0.3, 0.35],
+  bullet:   [3.0, 2.4, 1.4, 0.6, 0.3, 0.3, 0.6, 1.4, 2.4, 3.0],
+  jumpcut:  [1, 1, 3, 3, 1, 1, 3, 3, 1, 1],
+  flashin:  [3.0, 2.2, 1.6, 1.25, 1, 1, 1, 1, 1, 1],
+  flashout: [1, 1, 1, 1, 1, 1.25, 1.6, 2.2, 3.0, 3.0]
+});
+export const CURVE_NAMES = Object.freeze([...Object.keys(CURVE_PROFILES), 'custom']);
+
+/* Relative speed factor of a curve at source fraction u (0..1).
+   Custom curves interpolate linearly between curvePoints
+   [{t:0..1, speed:>0}] (sorted by t; held flat outside the ends). */
+export function curveFactorAt(clip, u) {
+  if (!clip || !clip.speedCurve || clip.speedCurve === 'none') return 1;
+  if (clip.speedCurve === 'custom') {
+    const pts = (Array.isArray(clip.curvePoints) ? clip.curvePoints : [])
+      .map(p => ({ t: clamp(+p.t || 0, 0, 1), s: Math.max(0.05, +p.speed || 1) }))
+      .sort((a, b) => a.t - b.t);
+    if (!pts.length) return 1;
+    if (u <= pts[0].t) return pts[0].s;
+    if (u >= pts[pts.length - 1].t) return pts[pts.length - 1].s;
+    for (let i = 1; i < pts.length; i++) {
+      if (u <= pts[i].t) {
+        const span = pts[i].t - pts[i - 1].t || 1;
+        return pts[i - 1].s + (pts[i].s - pts[i - 1].s) * ((u - pts[i - 1].t) / span);
+      }
+    }
+    return 1;
+  }
+  const prof = CURVE_PROFILES[clip.speedCurve];
+  if (!prof) return 1;
+  const idx = Math.min(prof.length - 1, Math.floor(clamp(u, 0, 1) * prof.length));
+  return prof[idx];
+}
+
+/* Expand a (possibly curved) clip into constant-speed sub-clips for
+   rendering. No curve → [clip] unchanged (identity). With a curve:
+   CURVE_SLICES sub-clips whose speeds are base speed × normalised
+   profile; audio is muted on a sub-clip whose effective speed is
+   extreme (>8× or <0.125× — atempo chains that far would be mush;
+   the video still plays). Sub-clips carry every other clip field
+   (adj, focus, transitions live on the PARENT — the caller keeps
+   transitionOut on the last sub-segment only). */
+export function expandSpeedCurve(clip) {
+  if (!clip || !clip.speedCurve || clip.speedCurve === 'none') return [clip];
+  const base = clip.speed || 1;
+  const srcDur = clip.out - clip.in;
+  if (!(srcDur > 0)) return [clip];
+  const n = CURVE_SLICES;
+  const raw = [];
+  let rawDur = 0;
+  for (let i = 0; i < n; i++) {
+    const r = curveFactorAt(clip, (i + 0.5) / n);
+    raw.push(r);
+    rawDur += (srcDur / n) / (base * r);
+  }
+  const target = srcDur / base;
+  const k = rawDur / target; // normaliser: sum(len/(base*r*k)) == target
+  return raw.map((r, i) => {
+    const eff = base * r * k;
+    return {
+      ...clip,
+      in: clip.in + (srcDur * i) / n,
+      out: clip.in + (srcDur * (i + 1)) / n,
+      speed: Math.round(eff * 10000) / 10000,
+      speedCurve: null, curvePoints: undefined,
+      muted: clip.muted || eff > 8 || eff < 0.125,
+      _curveSlice: i
+    };
+  });
+}
+
+/* Total output duration of an expansion — must equal (out-in)/speed
+   of the parent within one frame at 30 fps (proven in tests). */
+export function expandedDuration(clip) {
+  return expandSpeedCurve(clip).reduce((a, s) => a + (s.out - s.in) / (s.speed || 1), 0);
+}
+
 /* Args to render ONE timeline clip into a uniform segment file.
-   clip: {in,out,volume,muted,speed}; media: {kind}; srcName/outName are FS names. */
-export function segmentArgs(clip, media, srcName, outName, preset) {
+   clip: {in,out,volume,muted,speed, adj?, focusX?, focusY?, zoom?,
+          speedCurve? (already expanded by export — see above)};
+   media: {kind,w?,h?}; srcName/outName are FS names.
+   opts: {canvasBg, canvasColor} — project canvas (state.js). With no
+   adj, no focus/zoom and default canvas, the args are byte-identical
+   to the pre-upgrade builder (regression-tested). */
+export function segmentArgs(clip, media, srcName, outName, preset, opts = {}) {
   const vf = [];
   if (clip.speed && clip.speed !== 1) vf.push(`setpts=PTS/${clip.speed}`);
-  vf.push(fitFilter(preset));
+  if (!isNeutralAdj(clip.adj)) vf.push(adjToFfmpeg(clip.adj));
+  vf.push(fitFilter(preset, {
+    canvasBg: opts.canvasBg, canvasColor: opts.canvasColor,
+    focusX: clip.focusX, focusY: clip.focusY, zoom: clip.zoom,
+    srcW: media && media.w, srcH: media && media.h
+  }));
   if (media.kind === 'image' || media.hasAudio === false) {
     return segmentArgsSilent(clip, media, srcName, outName, preset, vf);
   }
@@ -97,7 +291,7 @@ function segmentArgsSilent(clip, media, srcName, outName, preset, vf) {
 export function joinArgs(segments, outName, listName) {
   const hasT = segments.some((s, i) => i < segments.length - 1 && s.transitionOut && s.transitionOut !== 'none');
   if (!hasT) {
-    return { args: ['-f', 'concat', '-safe', '0', '-i', listName, '-c', 'copy', outName], duration: segments.reduce((a, s) => a + s.len, 0), mode: 'concat' };
+    return { args: ['-f', 'concat', '-safe', '0', '-i', listName, '-c', 'copy', '-movflags', '+faststart', outName], duration: segments.reduce((a, s) => a + s.len, 0), mode: 'concat' };
   }
   const args = [];
   for (const s of segments) args.push('-i', s.name);
@@ -123,7 +317,7 @@ export function joinArgs(segments, outName, listName) {
     vLabel = vOut; aLabel = aOut;
   }
   args.push('-filter_complex', fc.join(';'), '-map', vLabel, '-map', aLabel,
-            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-b:a', '160k', outName);
+            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', outName);
   return { args, duration: acc, mode: 'xfade' };
 }
 
@@ -174,12 +368,47 @@ export function finalPassArgs(inp, outName, totalDur) {
     aLabel = '[aout]';
     aFiltered = true;
   }
-  // Text + caption PNG overlays.
+  // Text + caption PNG overlays. An entry may carry
+  // anim {type:'fade'|'slide-up'|'slide-down'|'zoom-in', dur} (text
+  // overlays; state.js texts[].anim). Animated PNGs are looped for
+  // the whole timeline so their stream timestamps line up with the
+  // overlay's t, then:
+  //   fade     — fade alpha in/out on the PNG stream itself;
+  //   slide-*  — overlay y is a linear expression of t over the
+  //              first `dur` seconds of the entry's window (the PNG
+  //              is full-frame, so the travel distance is the frame
+  //              height H — (H-h) would be 0);
+  //   zoom-in  — scale=eval=frame grows the PNG from 50% to 100%
+  //              over `dur`, overlay re-centres every frame.
+  // The overlay enable window is EXACTLY the historical
+  // between(t,start,end) in all cases. Non-animated entries produce
+  // byte-identical args to the pre-upgrade builder.
   pngs.forEach((p, i) => {
     const idx = inputCount++;
+    const anim = p.anim && p.anim.type && p.anim.type !== 'none' ? p.anim : null;
+    const dur = anim ? Math.max(0.05, Math.min(+anim.dur || 0.4, Math.max(0.05, p.end - p.start))) : 0;
+    if (anim) args.push('-loop', '1', '-t', totalDur.toFixed(3));
     args.push('-i', p.name);
     const out = `[ov${i}]`;
-    fc.push(`${vLabel}[${idx}:v]overlay=0:0:enable='between(t,${p.start.toFixed(3)},${p.end.toFixed(3)})'${out}`);
+    const enable = `enable='between(t,${p.start.toFixed(3)},${p.end.toFixed(3)})'`;
+    let srcLabel = `[${idx}:v]`;
+    if (anim && anim.type === 'fade') {
+      const foStart = Math.max(p.start, p.end - dur);
+      fc.push(`${srcLabel}format=rgba,fade=t=in:st=${p.start.toFixed(3)}:d=${dur.toFixed(3)}:alpha=1,fade=t=out:st=${foStart.toFixed(3)}:d=${dur.toFixed(3)}:alpha=1[anim${i}]`);
+      srcLabel = `[anim${i}]`;
+      fc.push(`${vLabel}${srcLabel}overlay=0:0:${enable}${out}`);
+    } else if (anim && anim.type === 'zoom-in') {
+      const g = `(0.5+0.5*min(1\\,(t-${p.start.toFixed(3)})/${dur.toFixed(3)}))`;
+      fc.push(`${srcLabel}scale=w='iw*${g}':h='ih*${g}':eval=frame[anim${i}]`);
+      srcLabel = `[anim${i}]`;
+      fc.push(`${vLabel}${srcLabel}overlay=(W-w)/2:(H-h)/2:${enable}${out}`);
+    } else if (anim && (anim.type === 'slide-up' || anim.type === 'slide-down')) {
+      const sign = anim.type === 'slide-up' ? '' : '-';
+      const y = `'${sign}H*max(0\\,min(1\\,1-(t-${p.start.toFixed(3)})/${dur.toFixed(3)}))'`;
+      fc.push(`${vLabel}${srcLabel}overlay=0:${y}:${enable}${out}`);
+    } else {
+      fc.push(`${vLabel}${srcLabel}overlay=0:0:${enable}${out}`);
+    }
     vLabel = out;
     vFiltered = true;
   });
@@ -191,7 +420,7 @@ export function finalPassArgs(inp, outName, totalDur) {
   }
   args.push('-filter_complex', fc.join(';'), '-map', vFiltered ? vLabel : '0:v', '-map', aFiltered ? aLabel : '0:a',
             '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-b:a', '160k',
-            '-t', totalDur.toFixed(3), outName);
+            '-movflags', '+faststart', '-t', totalDur.toFixed(3), outName);
   return args;
 }
 

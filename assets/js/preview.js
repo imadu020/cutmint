@@ -5,6 +5,10 @@
    overlays are DOM layers rendered with the same style the export burns in. */
 import { S, files, mediaById, clipStarts, clipLen, timelineDuration, audioSpan } from './state.js';
 import { clamp } from './core.js';
+import { adjToCss } from './filters.js';
+import { canvasFitMath } from './ffargs.js';
+import { activeWordIndexAt } from './captions.js';
+const esc = (t) => String(t).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 
 export class Preview {
   constructor(els, onTick) {
@@ -72,6 +76,21 @@ export class Preview {
       this._loadVideo(this.vA, clip, srcT);
       this.vA.style.opacity = '1';
     }
+    // per-clip colour grade + focus crop (preview mirrors export)
+    const adjCss = adjToCss(clip.adj);
+    const stageEl = this.vA.parentElement;
+    const cropFit = stageEl && stageEl.dataset.fit === 'crop';
+    const applyLook = (el, cl) => {
+      el.style.filter = adjToCss(cl.adj);
+      if (cropFit) {
+        const fx = ((cl.focusX ?? 0.5) * 100), fy = ((cl.focusY ?? 0.5) * 100);
+        el.style.objectPosition = fx + '% ' + fy + '%';
+        el.style.transformOrigin = fx + '% ' + fy + '%';
+        el.style.transform = (cl.zoom && cl.zoom > 1) ? 'scale(' + cl.zoom + ')' : '';
+      } else { el.style.objectPosition = ''; el.style.transform = ''; }
+    };
+    if (media && media.kind === 'image') applyLook(this.img, clip); else applyLook(this.vA, clip);
+    this._canvasBg(media, srcT);
     // transition layer
     const nxt = cur + 1 < S.clips.length ? S.clips[cur + 1] : null;
     let backOpacity = 0;
@@ -82,7 +101,7 @@ export class Preview {
         const k = 1 - remain / d; // 0..1 progress into the fade
         const nsrc = nxt.in + (local - (clipLen(clip) - d)) * (nxt.speed || 1);
         const nm = mediaById(nxt.mediaId);
-        if (nm && nm.kind !== 'image') { this._loadVideo(this.vB, nxt, Math.max(nxt.in, nsrc)); this.vB.style.opacity = String(k); backOpacity = k; }
+        if (nm && nm.kind !== 'image') { this._loadVideo(this.vB, nxt, Math.max(nxt.in, nsrc)); this.vB.style.filter = adjToCss(nxt.adj); this.vB.style.opacity = String(k); backOpacity = k; }
         frontOpacity = 1;
       } else if (clip.transitionOut === 'black' && remain < d && d > 0) {
         const half = d / 2;
@@ -108,7 +127,44 @@ export class Preview {
     if (t >= dur && dur > 0) this.pause();
   }
 
+  /* Canvas background mirroring (pad presets only): the stage's bars
+     show black / the chosen colour / a blurred copy of the user's own
+     video — the same three modes ffargs bakes into the export. */
+  _canvasBg(media, srcT) {
+    const bg = document.getElementById('stageBg');
+    if (!bg) return;
+    const vid = document.getElementById('vidBg'), img = document.getElementById('imgBg');
+    const stageEl = this.vA.parentElement;
+    const cropFit = stageEl && stageEl.dataset.fit === 'crop';
+    const mode = S.canvasBg || 'black';
+    let show = false;
+    if (!cropFit && media && mode !== 'black') {
+      const fit = canvasFitMath(media.w, media.h, S.exportPreset || 'p720');
+      show = fit.letterboxed;
+    }
+    if (!show) { bg.style.display = 'none'; return; }
+    bg.style.display = 'block';
+    if (mode === 'color') {
+      bg.style.background = S.canvasColor || '#000000';
+      vid.style.display = 'none'; img.style.display = 'none';
+      return;
+    }
+    bg.style.background = '#000';
+    const f = files.get(media.id);
+    if (media.kind === 'image' && f) {
+      vid.style.display = 'none'; img.style.display = 'block';
+      if (img.dataset.mid !== media.id) { img.dataset.mid = media.id; img.src = f.url; }
+    } else if (f) {
+      img.style.display = 'none'; vid.style.display = 'block';
+      if (vid.dataset.mid !== media.id) { vid.dataset.mid = media.id; vid.src = f.url; }
+      if (Math.abs(vid.currentTime - srcT) > 0.6) { try { vid.currentTime = Math.max(0, srcT); } catch (e) {} }
+      if (this.playing) vid.play().catch(() => {}); else { try { vid.pause(); } catch (e) {} }
+    } else { bg.style.display = 'none'; }
+  }
+
   _showEmpty() {
+    const bg = document.getElementById('stageBg');
+    if (bg) bg.style.display = 'none';
     this.vA.style.opacity = '0'; this.vB.style.opacity = '0';
     this.img.style.display = 'none';
     this.musKey = '';
@@ -143,7 +199,12 @@ export class Preview {
     if (cap) {
       const st = S.capStyle;
       this.capEl.style.display = 'block';
-      this.capEl.textContent = cap.text;
+      if (cap.words && cap.words.length && st.highlight) {
+        const ai = activeWordIndexAt(cap, t);
+        this.capEl.innerHTML = cap.words.map((w, i) =>
+          i === ai ? '<span style="color:' + esc(st.highlightColor || '#A78BFA') + '">' + esc(w.w) + '</span>' : esc(w.w)
+        ).join(' ');
+      } else this.capEl.textContent = cap.text;
       this.capEl.style.fontSize = Math.max(13, st.size * 0.52) + 'px';
       this.capEl.style.fontWeight = st.bold === false ? '400' : '700';
       this.capEl.style.color = st.color;
@@ -156,7 +217,15 @@ export class Preview {
       this.textEl.style.display = 'block';
       this.textEl.textContent = tx.text;
       this.textEl.style.fontSize = Math.max(14, tx.size * 0.55) + 'px';
+      this.textEl.style.fontWeight = tx.fontWeight ? String(tx.fontWeight) : '800';
       this.textEl.style.color = tx.color || '#FFFFFF';
+      if (tx.bg) {
+        const hex = /^#([0-9a-f]{6})$/i.exec(tx.bgColor || '#000000');
+        const a = tx.bgOpacity != null ? tx.bgOpacity : 0.62;
+        this.textEl.style.background = hex ? `rgba(${parseInt(hex[1].slice(0,2),16)},${parseInt(hex[1].slice(2,4),16)},${parseInt(hex[1].slice(4,6),16)},${a})` : (tx.bgColor || '#000000');
+        this.textEl.style.borderRadius = '6px';
+      } else { this.textEl.style.background = 'transparent'; this.textEl.style.borderRadius = ''; }
+      if (tx.letterSpacing) this.textEl.style.letterSpacing = (tx.letterSpacing * tx.size * 0.55) + 'px';
       this.textEl.style.top = tx.pos === 'top' ? '6%' : tx.pos === 'middle' ? '42%' : 'auto';
       this.textEl.style.bottom = tx.pos === 'bottom' ? '10%' : 'auto';
     } else this.textEl.style.display = 'none';

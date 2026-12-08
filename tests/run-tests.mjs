@@ -180,6 +180,10 @@ test('transitions: two 4s clips with a 0.5s black dip give edlDurationT 7.5', ()
 const { default: ffargsTests } = await import('./ffargs-tests.mjs');
 ffargsTests(test, near);
 
+/* --- filters (colour adjustments) --- */
+const { default: filtersTests } = await import('./filters-tests.mjs');
+filtersTests(test, near);
+
 /* --- saved projects (store logic) --- */
 const { default: projectsTests } = await import('./projects-tests.mjs');
 projectsTests(test, near);
@@ -187,6 +191,10 @@ projectsTests(test, near);
 /* --- Beyond-Winners Wave B (presets / beat grid / bundles / caption styles) --- */
 const { default: waveBTests } = await import('./waveb-tests.mjs');
 await waveBTests(test, near);
+
+/* --- Wave C (karaoke word captions / text styles / voiceover) --- */
+const { default: wordcapsTests } = await import('./wordcaps-tests.mjs');
+wordcapsTests(test, near);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

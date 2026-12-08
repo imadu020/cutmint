@@ -18,6 +18,24 @@ These loops are shared with the Playpocket fleet library, where the same
 attribution applies. If you export a video using a built-in track, keep the
 credit ("Music by Kevin MacLeod, CC BY 4.0") in your video description.
 
+## Additional built-in loops (assets/music/)
+Four more 90-second loops by **Kevin MacLeod** (incompetech.com), merged
+from SoundMint's loop library, licensed under **Creative Commons
+Attribution 4.0 International (CC BY 4.0)**
+— https://creativecommons.org/licenses/by/4.0/
+(SoundMint's other two loops, "Bit Quest" and "Carefree", duplicate the
+tracks already in assets/music/ above and were not copied twice.)
+
+| File | Track |
+|---|---|
+| aces-high-loop.mp3 | "Aces High" — Kevin MacLeod |
+| big-mojo-loop.mp3 | "Big Mojo" — Kevin MacLeod |
+| ice-flow-loop.mp3 | "Ice Flow" — Kevin MacLeod |
+| take-the-lead-loop.mp3 | "Take the Lead" — Kevin MacLeod |
+
+If you export a video using one of these tracks, keep the credit
+("Music by Kevin MacLeod, CC BY 4.0") in your video description.
+
 ## Video engine
 Rendering and analysis use **FFmpeg** (https://ffmpeg.org) via
 **FFmpeg.wasm** (@ffmpeg/ffmpeg 0.12.15, @ffmpeg/core 0.12.10, @ffmpeg/util
