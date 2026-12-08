@@ -139,6 +139,12 @@ export function finalPassArgs(inp, outName, totalDur) {
   const args = ['-i', base];
   const fc = [];
   let vLabel = '[0:v]', aLabel = '[0:a]';
+  // A bracketed label may only be -map'ed if a filter in fc actually
+  // produces it. Track which streams the filtergraph outputs; a stream
+  // with no filter must be mapped by its plain stream specifier
+  // ('0:v' / '0:a') instead — '-map [0:a]' aborts ffmpeg with
+  // "Output with label '0:a' does not exist".
+  let vFiltered = false, aFiltered = false;
   let inputCount = 1; // input 0 = base
   // Music bed: each clip delayed to its start, then mixed.
   if (music && music.length) {
@@ -166,6 +172,7 @@ export function finalPassArgs(inp, outName, totalDur) {
       fc.push(`${aLabel}[musbed]amix=inputs=2:duration=first:normalize=0[aout]`);
     }
     aLabel = '[aout]';
+    aFiltered = true;
   }
   // Text + caption PNG overlays.
   pngs.forEach((p, i) => {
@@ -174,13 +181,15 @@ export function finalPassArgs(inp, outName, totalDur) {
     const out = `[ov${i}]`;
     fc.push(`${vLabel}[${idx}:v]overlay=0:0:enable='between(t,${p.start.toFixed(3)},${p.end.toFixed(3)})'${out}`);
     vLabel = out;
+    vFiltered = true;
   });
   // ASS caption burn-in last (libass renders in video space; file read from FS).
   if (assName) {
     fc.push(`${vLabel}subtitles=${assName}[vburn]`);
     vLabel = '[vburn]';
+    vFiltered = true;
   }
-  args.push('-filter_complex', fc.join(';'), '-map', vLabel, '-map', aLabel,
+  args.push('-filter_complex', fc.join(';'), '-map', vFiltered ? vLabel : '0:v', '-map', aFiltered ? aLabel : '0:a',
             '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-b:a', '160k',
             '-t', totalDur.toFixed(3), outName);
   return args;

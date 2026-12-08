@@ -74,7 +74,11 @@ export async function fileExists(name) {
   try { const d = await inst.readFile(name); return !!d; } catch (e) { return false; }
 }
 
-/* Probe the filter list once (decides ASS burn-in vs PNG-overlay captions). */
+/* Probe the filter list once. NOTE: a reported `subtitles: true` does NOT
+   mean libass can draw anything in the pinned wasm core — it ships no
+   font provider, so the filter silently renders zero caption pixels.
+   The browser export therefore never selects libass on this result and
+   always uses PNG-overlay captions (see export.js). */
 export async function probeFilters() {
   if (filtersCache) return filtersCache;
   const inst = await loadEngine();

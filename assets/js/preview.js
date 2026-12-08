@@ -13,6 +13,7 @@ export class Preview {
     this.mus = els.music;
     this.onTick = onTick || (() => {});
     this.playing = false;
+    this.onEmptyPlay = null; // app wires this to the status bar
     this.t = 0;
     this.raf = null;
     this.lastTs = 0;
@@ -162,7 +163,8 @@ export class Preview {
   }
 
   play() {
-    if (this.playing || !S.clips.length) return;
+    if (this.playing) return;
+    if (!S.clips.length) { if (this.onEmptyPlay) this.onEmptyPlay('Add clips to the timeline first — use + Timeline in the bin'); return; }
     if (this.t >= this.duration() - 0.03) this.t = 0;
     this.playing = true;
     this.lastTs = performance.now();

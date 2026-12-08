@@ -85,8 +85,11 @@ function loadStore() {
   }
   return store;
 }
+export let persistOk = true;
 function persistStore() {
-  try { localStorage.setItem(PROJECTS_KEY, serializeStore(store)); } catch (e) { /* storage full/blocked */ }
+  try { localStorage.setItem(PROJECTS_KEY, serializeStore(store)); persistOk = true; }
+  catch (e) { persistOk = false; /* storage full/blocked — renderProjects says so honestly */ }
+  return persistOk;
 }
 
 /* The serialisable edit state — the editor's own terms: source file

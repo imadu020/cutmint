@@ -1,10 +1,14 @@
 /* CutMint export: render the timeline to a downloadable MP4, fully in the
    browser with FFmpeg.wasm. Segments are normalised, joined (concat or
-   xfade), the music bed is mixed with optional ducking, and captions are
-   burned in — via libass (ASS) when the engine has it, otherwise via
-   canvas-rendered PNG overlays (identical styling to the preview). */
+   xfade), the music bed is mixed with optional ducking, and captions/text
+   are burned in via canvas-rendered PNG overlays (identical styling to
+   the preview). PNG overlays are ALWAYS the caption path here — never
+   libass: the pinned @ffmpeg/core wasm build ships no font provider, so
+   its subtitles filter silently renders zero caption pixels while the
+   export "succeeds" (the ClipMint defect). See the note at the caption
+   block in runExport. */
 import { S, mediaById, clipLen } from './state.js';
-import { toAss, clamp } from './core.js';
+import { clamp } from './core.js';
 import { segmentArgs, joinArgs, finalPassArgs, PRESETS } from './ffargs.js';
 import * as ffw from './ffwrap.js';
 import { mediaBytes } from './analysis.js';
@@ -80,7 +84,6 @@ export async function runExport({ preset, burnCaptions, duck, filename, ui }) {
   ffw.setProgress(null);
   setP(0.01, 'Loading the video engine (one-time download, ~32 MB)…');
   await ffw.loadEngine();
-  const filters = await ffw.probeFilters().catch(() => ({ subtitles: false }));
   const written = [];
   const write = async (name, data) => { await ffw.writeFile(name, data); written.push(name); };
 
@@ -134,19 +137,22 @@ export async function runExport({ preset, burnCaptions, duck, filename, ui }) {
       name: mediaIndex.get(a.mediaId), in: a.in, out: a.out, span: a.span || (a.out - a.in),
       start: a.start, volume: a.volume, loop: a.loop
     }));
-    const useAss = burnCaptions && S.captions.length && filters.subtitles;
-    let assName = null;
+    /* Captions ALWAYS take the PNG-overlay path in the browser engine —
+       never libass. probeFilters() reports a subtitles filter in the
+       pinned @ffmpeg/core 0.12.10 wasm build, but that libass has NO font
+       provider and renders zero caption pixels: the export succeeds with
+       silently NO captions burned in. PNG overlays are verified to draw
+       real pixels in wasm, so they are the only truthful path here.
+       (finalPassArgs still supports ASS for the system-ffmpeg tooling,
+       which uses its own path and a libass with real fonts.) */
+    const assName = null;
     const captionPngs = [], textPngs = [];
+    const captionsTruncated = !!(burnCaptions && S.captions.length > 200);
     if (burnCaptions && S.captions.length) {
-      if (useAss) {
-        assName = 'caps.ass';
-        await write(assName, new TextEncoder().encode(toAss(S.captions, S.capStyle)));
-      } else {
-        for (let i = 0; i < S.captions.length && i < 200; i++) {
-          const name = `cap${i}.png`;
-          await write(name, await drawCaptionPng(S.captions[i], S.capStyle, W, H));
-          captionPngs.push({ name, start: S.captions[i].start, end: S.captions[i].end });
-        }
+      for (let i = 0; i < S.captions.length && i < 200; i++) {
+        const name = `cap${i}.png`;
+        await write(name, await drawCaptionPng(S.captions[i], S.capStyle, W, H));
+        captionPngs.push({ name, start: S.captions[i].start, end: S.captions[i].end });
       }
     }
     for (let i = 0; i < S.texts.length; i++) {
@@ -170,7 +176,8 @@ export async function runExport({ preset, burnCaptions, duck, filename, ui }) {
     const blob = new Blob([data.buffer], { type: 'video/mp4' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = filename || 'cutmint-video.mp4';
+    const dlName = filename || 'cutmint-video.mp4';
+    a.download = dlName.toLowerCase().endsWith('.mp4') ? dlName : dlName + '.mp4';
     a.click();
     /* Sponsored link: the site's Smartlink (same URL as the footer
        "Sponsored" link). Opens once per session in a new tab, only after
@@ -182,8 +189,12 @@ export async function runExport({ preset, burnCaptions, duck, filename, ui }) {
       }
     } catch (e) { /* storage or popups unavailable — download already underway */ }
     setTimeout(() => URL.revokeObjectURL(a.href), 8000);
-    setP(1, 'Done — your MP4 is downloading.');
-    return { duration: joinedDur, size: blob.size, usedAss: !!useAss };
+    if (captionsTruncated) {
+      setP(1, `Done — your MP4 is downloading. Warning: only the first 200 of ${S.captions.length} captions were burned in.`);
+    } else {
+      setP(1, 'Done — your MP4 is downloading.');
+    }
+    return { duration: joinedDur, size: blob.size, usedAss: false };
   } finally {
     for (const f of written) ffw.deleteFile(f);
     ffw.setProgress(null);

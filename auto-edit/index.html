@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Auto-Edit Guide — Turn 200 Raw Clips Into a Finished Edit | CutMint</title>
-<meta name="description" content="How CutMint Auto-Edit works: it scores every moment of your footage for loudness, motion and silence, finds the beat in your music, and cuts a Short or highlight reel on the beat. Step-by-step guide.">
+<title>Auto-Edit Guide — Raw Clips to a Finished Edit | CutMint</title>
+<meta name="description" content="CutMint Auto-Edit scores loudness, motion and silence, finds the beat in your music and cuts a Short or highlight reel on it. Step-by-step guide.">
 <link rel="canonical" href="https://cutmint.pages.dev/auto-edit/">
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-6K6K2BD7PW"></script>
 <script>
@@ -13,10 +13,20 @@ function gtag(){dataLayer.push(arguments);}
 gtag('js', new Date());
 gtag('config', 'G-6K6K2BD7PW');
 </script>
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="CutMint">
 <meta property="og:title" content="CutMint Auto-Edit Guide">
 <meta property="og:description" content="Drop in the whole shoot — Auto-Edit finds the best moments and cuts them to the beat.">
 <meta property="og:url" content="https://cutmint.pages.dev/auto-edit/">
 <meta property="og:image" content="https://cutmint.pages.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:alt" content="CutMint — free browser video editor with Auto-Edit">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="CutMint Auto-Edit Guide">
+<meta name="twitter:description" content="Drop in the whole shoot — Auto-Edit finds the best moments and cuts them to the beat.">
+<meta name="twitter:image" content="https://cutmint.pages.dev/assets/og.png">
 <link rel="icon" href="../assets/img/logo.svg" type="image/svg+xml">
 <link rel="icon" href="../assets/img/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="32x32" href="../assets/img/favicon-32.png">
@@ -27,7 +37,7 @@ gtag('config', 'G-6K6K2BD7PW');
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../assets/css/style.css">
 <script type="application/ld+json">
-{"@context": "https://schema.org", "@graph": [{"@type": "WebPage", "name": "Auto-Edit Guide \u2014 Turn 200 Raw Clips Into a Finished Edit | CutMint", "description": "How CutMint Auto-Edit works: it scores every moment of your footage for loudness, motion and silence, finds the beat in your music, and cuts a Short or highlight reel on the beat. Step-by-step guide.", "url": "https://cutmint.pages.dev/auto-edit/", "isPartOf": {"@type": "WebSite", "name": "CutMint", "url": "https://cutmint.pages.dev/"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "CutMint", "item": "https://cutmint.pages.dev/"}, {"@type": "ListItem", "position": 2, "name": "Auto-Edit Guide", "item": "https://cutmint.pages.dev/auto-edit/"}]}]}
+{"@context": "https://schema.org", "@graph": [{"@type": "WebPage", "name": "Auto-Edit Guide \u2014 Raw Clips to a Finished Edit | CutMint", "description": "CutMint Auto-Edit scores loudness, motion and silence, finds the beat in your music and cuts a Short or highlight reel on it. Step-by-step guide.", "url": "https://cutmint.pages.dev/auto-edit/", "isPartOf": {"@type": "WebSite", "name": "CutMint", "url": "https://cutmint.pages.dev/"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "CutMint", "item": "https://cutmint.pages.dev/"}, {"@type": "ListItem", "position": 2, "name": "Auto-Edit Guide", "item": "https://cutmint.pages.dev/auto-edit/"}]}]}
 </script>
 </head>
 <body>
@@ -57,7 +67,7 @@ gtag('config', 'G-6K6K2BD7PW');
     <li><b>Motion</b> — frames are compared on a small canvas; moving scenes score high, a static shot of a wall scores low.</li>
     <li><b>Silence penalty</b> — windows that are mostly silent are pushed down hard, so dead air rarely makes the cut.</li>
   </ul>
-  <p>The best-scoring window becomes the opener (first seconds decide everything on Shorts). The rest are chosen across all your clips — no single clip can dominate — and their cut points are snapped to the nearest detected beat of your music, within a third of a second.</p>
+  <p>The best-scoring window becomes the opener (first seconds decide everything on Shorts). The rest are chosen across all your clips. A per-clip cap applies first, so no single clip takes more than its share; if the target length still isn't filled after that pass, the cap is relaxed and the best clip may take more. Their cut points are snapped to the nearest detected beat of your music, within a third of a second.</p>
 
   <h2>Tips for a better auto-edit</h2>
   <ul>

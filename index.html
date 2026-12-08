@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CutMint — Free Online Video Editor with Auto-Edit (No Watermark, No Sign-Up)</title>
-<meta name="description" content="CutMint is a free video editor that runs entirely in your browser. Drop in up to 200 clips, let Auto-Edit cut them to the beat, add captions, and export MP4 — no watermark, no sign-up, and your files never leave your device.">
+<title>CutMint — Free Browser Video Editor with Auto-Edit</title>
+<meta name="description" content="Free browser video editor: up to 200 clips, Auto-Edit cuts them, add captions and export MP4 — no watermark, no sign-up, files never leave your device.">
 <link rel="canonical" href="https://cutmint.pages.dev/">
 <meta name="google-site-verification" content="4cG-Xgdo_r61ClE7yeh8MrbAPYSqcxFUXi9z2Y-alfo">
 <meta name="msvalidate.01" content="1E87C6B7FD19545AFC1FB12AB9DDC39A">
@@ -21,7 +21,14 @@ gtag('config', 'G-6K6K2BD7PW');
 <meta property="og:description" content="Edit video in your browser: auto-edit up to 200 clips to the beat, captions, music, MP4 export. No watermark, no sign-up, files never leave your device.">
 <meta property="og:url" content="https://cutmint.pages.dev/">
 <meta property="og:image" content="https://cutmint.pages.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:alt" content="CutMint — free browser video editor with Auto-Edit">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="CutMint — Free Online Video Editor with Auto-Edit">
+<meta name="twitter:description" content="Edit video in your browser: auto-edit up to 200 clips to the beat, captions, music, MP4 export. No watermark, no sign-up, files never leave your device.">
+<meta name="twitter:image" content="https://cutmint.pages.dev/assets/og.png">
 <link rel="icon" href="assets/img/logo.svg" type="image/svg+xml">
 <link rel="icon" href="assets/img/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/img/favicon-32.png">
@@ -31,9 +38,6 @@ gtag('config', 'G-6K6K2BD7PW');
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="assets/css/style.css">
-<script type="application/ld+json">
-{"@context":"https://schema.org","@type":"WebApplication","name":"CutMint","url":"https://cutmint.pages.dev/","applicationCategory":"MultimediaApplication","operatingSystem":"Any (web browser)","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"description":"Free client-side browser video editor with auto-edit, captions, music library and MP4 export. Files are processed locally on the user's device and never uploaded."}
-</script>
 <script type="application/ld+json">
 {"@context": "https://schema.org", "@graph": [{"@type": "WebSite", "name": "CutMint", "url": "https://cutmint.pages.dev/"}, {"@type": "SoftwareApplication", "name": "CutMint", "url": "https://cutmint.pages.dev/", "applicationCategory": "MultimediaApplication", "operatingSystem": "Any (web browser)", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "description": "Free client-side browser video editor with auto-edit, captions, music library and MP4 export. Files are processed locally on the user's device and never uploaded."}]}
 </script>
@@ -101,7 +105,7 @@ gtag('config', 'G-6K6K2BD7PW');
     </div>
     <div class="card" id="projectsCard">
       <h2>My Projects <span class="tag">this device only</span></h2>
-      <p class="hint">Your edit auto-saves here as you work — source file names, trim points, captions and settings — in this browser, on this device only. Nothing is uploaded and there is no account. Your video files themselves are <b>not</b> stored (browsers cannot keep them), so when you reopen a project you will be asked to pick the same files again; they are matched by name and size, and your edit comes straight back.</p>
+      <p class="hint">Your edit auto-saves here as you work — source file names, trim points, captions and settings — in this browser, on this device only. Nothing is uploaded and there is no account. Your video files themselves are <b>not</b> stored (browsers cannot keep them), so when you reopen a project you will be asked to pick the same files again; they are matched by name and size, and your edit comes straight back. Up to 20 projects are kept on this device; when the list is full, the oldest project is removed to make room.</p>
       <label>Project name <input type="text" id="projName" maxlength="80"></label>
       <p class="hint" id="projSavedNote"></p>
       <div id="projList" class="proj-list"></div>
@@ -158,6 +162,7 @@ gtag('config', 'G-6K6K2BD7PW');
           <option value="full">Best of everything</option>
         </select>
       </label>
+      <p class="hint"><b>Warning:</b> Auto-Edit replaces the current timeline — your clips stay in the bin.</p>
       <button id="btnAutoEdit" class="btn primary big" type="button">✦ Build my edit</button>
     </div>
 
@@ -173,6 +178,8 @@ gtag('config', 'G-6K6K2BD7PW');
       <h2>Beat grid</h2>
       <p class="hint">Set the tempo of your music and cut points — splits, clip end trims, caption and music moves — snap to the beat. <b>The grid is off by default</b>: nothing snaps and nothing is drawn until you switch it on.</p>
       <label>Tempo (BPM) <input type="number" id="beatBpm" value="120" min="30" max="300" step="1"></label>
+      <label>Grid offset (seconds) <input id="beatOffset" type="number" min="0" max="2" step="0.05" value="0"></label>
+      <p class="hint">The grid is anchored to the start of the timeline; the offset shifts it to line up with music that starts later.</p>
       <div class="row-btns">
         <button id="btnTapTempo" class="btn" type="button">Tap tempo</button>
         <label class="inline-check"><input type="checkbox" id="beatOn"> Beat grid on — snap cuts to the beat</label>
@@ -287,7 +294,7 @@ gtag('config', 'G-6K6K2BD7PW');
 <div class="ad-slot" data-slot="page-bottom"></div>
 <section class="closing">
   <p class="eyebrow on-deep">CutMint</p>
-  <h2>Turn your clips into a finished video — free, in your browser.</h2>
+  <h2>Your next edit is already on your device.</h2>
   <p>Drop your clips into the editor above and let Auto-Edit build the first cut. Trim it, caption it, export the MP4 — no watermark, no sign-up.</p>
   <a class="cta-white" href="#editor">Start editing — it is free</a>
   <p class="fine">Rendering happens on your device, so big projects on slow devices take a while — and your files never leave it.</p>

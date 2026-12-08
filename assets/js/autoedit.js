@@ -28,6 +28,10 @@ export async function runAutoEdit({ musicId, targetSec, modal, status }) {
   listEl.innerHTML = '';
   const videos = S.media.filter(m => m.kind === 'video');
   if (!videos.length) { status('Add at least one video to the bin first.'); return false; }
+  if (S.clips.length && !confirm('Auto-Edit replaces your current timeline. Your clips stay in the bin, and the current edit will be lost unless it\'s saved in My Projects. Continue?')) {
+    status('Auto-Edit cancelled — your current timeline is untouched.');
+    return false;
+  }
 
   const analysed = [];
   let done = 0;
@@ -44,7 +48,7 @@ export async function runAutoEdit({ musicId, targetSec, modal, status }) {
       setRow(m.id, '⚠ ' + m.name + ' — analysis failed, skipped', 'warn');
     }
     done++;
-    barEl.style.width = Math.round((done / videos.length) * 85) + '%';
+    barEl.style.transform = 'scaleX(' + ((done / videos.length) * 0.85) + ')';
   }
   const usable = analysed.filter(a => a.segments.length);
   if (!usable.length) { status('Auto-Edit found no usable moments — the clips may be unreadable.'); return false; }
@@ -62,7 +66,7 @@ export async function runAutoEdit({ musicId, targetSec, modal, status }) {
       } catch (e) { setRow('music', '⚠ Beat analysis failed — cuts will not snap to beats', 'warn'); }
     }
   }
-  barEl.style.width = '92%';
+  barEl.style.transform = 'scaleX(0.92)';
 
   const target = isFinite(targetSec) ? targetSec : usable.reduce((a, c) => a + c.segments.reduce((x, s) => x + (s.end - s.start), 0), 0);
   const picks = selectEdit(usable, target, beats);
@@ -85,7 +89,7 @@ export async function runAutoEdit({ musicId, targetSec, modal, status }) {
     });
   }
   S.selected = S.clips[0] ? { type: 'clip', id: S.clips[0].id } : null;
-  barEl.style.width = '100%';
+  barEl.style.transform = 'scaleX(1)';
   changed();
   status('Auto-Edit built a ' + Math.round(editDur) + 's edit from ' + picks.length + ' moments' +
     (musicMedia ? ', music underneath' + (S.duckMusic ? ' with ducking where voices are loud' : '') : '') +
@@ -97,14 +101,14 @@ export async function runAutoEdit({ musicId, targetSec, modal, status }) {
    clip (using its analysis map), keeping `padding` seconds around each cut. */
 export async function removeSilence({ padding, status, onProgress }) {
   const ctl = { cancelled: false };
-  let removed = 0, touched = 0, totalNew = [];
+  let removed = 0, touched = 0, failed = 0, skippedImages = 0, totalNew = [];
   for (const clip of [...S.clips]) {
     const m = S.media.find(x => x.id === clip.mediaId);
-    if (!m || m.kind !== 'video') { totalNew.push(clip); continue; }
+    if (!m || m.kind !== 'video') { if (m && m.kind === 'image') skippedImages++; totalNew.push(clip); continue; }
     if (onProgress) onProgress('Checking ' + m.name + ' for silence…');
     let a;
-    try { a = await analyseMedia(m, ctl); } catch (e) { totalNew.push(clip); continue; }
-    if (!a || !a.silences) { totalNew.push(clip); continue; }
+    try { a = await analyseMedia(m, ctl); } catch (e) { failed++; totalNew.push(clip); continue; }
+    if (!a || !a.silences) { failed++; totalNew.push(clip); continue; }
     const local = a.silences
       .filter(r => r.end > clip.in && r.start < clip.out)
       .map(r => ({ start: Math.max(clip.in, r.start) - clip.in, end: Math.min(clip.out, r.end) - clip.in }));
@@ -120,6 +124,12 @@ export async function removeSilence({ padding, status, onProgress }) {
   }
   S.clips = totalNew;
   changed();
-  status(touched ? `Silence remover cut ${removed.toFixed(1)}s of dead air from ${touched} clip${touched > 1 ? 's' : ''}.` : 'No silence found to remove in the timeline clips.');
-  return { removed, touched };
+  let msg;
+  if (touched) msg = `Silence remover cut ${removed.toFixed(1)}s of dead air from ${touched} clip${touched > 1 ? 's' : ''}.`;
+  else if (failed) msg = `Couldn't analyse ${failed} clip${failed > 1 ? 's' : ''} — no changes made to them.`;
+  else msg = 'No silence found to remove in the timeline clips.';
+  if (touched && failed) msg += ` Couldn't analyse ${failed} clip${failed > 1 ? 's' : ''} — no changes made to them.`;
+  if (skippedImages) msg += ` ${skippedImages} image clip${skippedImages > 1 ? 's were' : ' was'} skipped — images have no audio to check.`;
+  status(msg);
+  return { removed, touched, failed, skippedImages };
 }

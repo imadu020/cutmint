@@ -69,4 +69,67 @@ export default function (test, near) {
   test('ffargs: final pass with nothing to do returns null', () => {
     assert.equal(F.finalPassArgs({ base: 'j.mp4' }, 'o.mp4', 10), null);
   });
+  // Helper: every bracketed -map label must be a label the filtergraph
+  // actually produces (a trailing [label] of some filter chain in -fc);
+  // anything else aborts ffmpeg ("Output with label ... does not exist").
+  const assertMapsValid = (a) => {
+    const fc = a[a.indexOf('-filter_complex') + 1];
+    const produced = new Set();
+    for (const chain of fc.split(';')) {
+      const m = chain.match(/\[([^\]]+)\]\s*$/);
+      if (m) produced.add(m[1]);
+    }
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== '-map') continue;
+      const v = a[i + 1];
+      if (v.startsWith('[')) assert.ok(produced.has(v.slice(1, -1)), `-map ${v} is not produced by the filtergraph: ${fc}`);
+      else assert.ok(/^\d+:[va]$/.test(v), `-map ${v} is not a valid stream specifier`);
+    }
+    return produced;
+  };
+  test('ffargs: final pass no-music + caption PNGs maps source audio as 0:a (no phantom label)', () => {
+    const a = F.finalPassArgs({
+      base: 'join.mp4',
+      captionPngs: [{ name: 'cap0.png', start: 0, end: 2 }],
+      duck: true
+    }, 'out.mp4', 10);
+    assertMapsValid(a);
+    const s = a.join(' ');
+    assert.ok(s.includes('-map [ov0] -map 0:a'), s);
+    assert.ok(!s.includes('-map [0:a]') && !s.includes('-map [0:v]'), s);
+  });
+  test('ffargs: final pass no-music + text overlay only maps source audio as 0:a', () => {
+    const a = F.finalPassArgs({
+      base: 'join.mp4',
+      textPngs: [{ name: 't0.png', start: 1, end: 4 }]
+    }, 'out.mp4', 10);
+    assertMapsValid(a);
+    assert.ok(a.join(' ').includes('-map [ov0] -map 0:a'), a.join(' '));
+  });
+  test('ffargs: final pass no-music + ASS maps source audio as 0:a, video from [vburn]', () => {
+    const a = F.finalPassArgs({ base: 'join.mp4', assName: 'caps.ass' }, 'out.mp4', 10);
+    assertMapsValid(a);
+    assert.ok(a.join(' ').includes('-map [vburn] -map 0:a'), a.join(' '));
+  });
+  test('ffargs: final pass music-only maps source video as 0:v, audio from [aout]', () => {
+    const a = F.finalPassArgs({
+      base: 'join.mp4',
+      music: [{ name: 'mus.mp3', in: 0, out: 30, span: 30, start: 0, volume: 1 }],
+      duck: false
+    }, 'out.mp4', 30);
+    assertMapsValid(a);
+    const s = a.join(' ');
+    assert.ok(s.includes('-map 0:v -map [aout]'), s);
+    assert.ok(!s.includes('-map [0:v]'), s);
+  });
+  test('ffargs: final pass music + captions maps only filter-produced labels', () => {
+    const a = F.finalPassArgs({
+      base: 'join.mp4',
+      music: [{ name: 'mus.mp3', in: 0, out: 30, span: 30, start: 0, volume: 1 }],
+      captionPngs: [{ name: 'cap0.png', start: 0, end: 2 }],
+      duck: true
+    }, 'out.mp4', 30);
+    assertMapsValid(a);
+    assert.ok(a.join(' ').includes('-map [ov0] -map [aout]'), a.join(' '));
+  });
 }

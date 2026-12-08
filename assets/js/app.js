@@ -1,5 +1,5 @@
 /* CutMint app boot + wiring. */
-import { S, files, uid, changed, onChange, load, resetProject, mediaById, clipLen, clipStarts, timelineDuration, audioSpan, listSavedProjects, openProject, deleteSavedProject, exportBundleText, importBundleText } from './state.js';
+import { S, files, uid, changed, onChange, load, resetProject, mediaById, clipLen, clipStarts, timelineDuration, audioSpan, listSavedProjects, openProject, deleteSavedProject, exportBundleText, importBundleText, persistOk } from './state.js';
 import { clamp, fmtTime } from './core.js';
 import { PRESETS, safeZoneRects } from './ffargs.js';
 import { snapCut, bpmFromTaps, validBpm } from './beatgrid.js';
@@ -36,6 +36,7 @@ const preview = new Preview({
   $('#stageEmpty').style.display = S.clips.length ? 'none' : 'flex';
 });
 const timeline = new Timeline($('#timelineRoot'), preview);
+preview.onEmptyPlay = status;
 
 $('#btnPlay').addEventListener('click', () => { preview.playing ? preview.pause() : preview.play(); });
 $('#seekBar').addEventListener('input', (e) => preview.seek(+e.target.value));
@@ -59,7 +60,7 @@ for (const ev of ['dragover', 'dragleave', 'drop']) {
 /* ---------- edit actions ---------- */
 function deleteSelected() {
   const sel = S.selected;
-  if (!sel) return;
+  if (!sel) { status('Nothing selected — click a clip, caption or text first'); return; }
   if (sel.type === 'clip') S.clips = S.clips.filter(c => c.id !== sel.id);
   else if (sel.type === 'audio') S.audioClips = S.audioClips.filter(a => a.id !== sel.id);
   else if (sel.type === 'caption') S.captions = S.captions.filter(c => c.id !== sel.id);
@@ -142,7 +143,7 @@ $('#btnAutoEdit').addEventListener('click', async () => {
   const modal = $('#aeModal');
   modal.style.display = 'flex';
   $('#aeClose').style.display = 'none';
-  $('#aeBar').style.width = '0%';
+  $('#aeBar').style.transform = 'scaleX(0)';
   const ok = await runAutoEdit({ musicId, targetSec: target.sec, modal, status }).catch(e => { status('Auto-Edit hit a problem: ' + e.message); return false; });
   if (ok) { $('#aeClose').style.display = 'inline-block'; preview.seek(0); }
   else modal.style.display = 'none';
@@ -162,6 +163,7 @@ $('#btnSilence').addEventListener('click', async () => {
 });
 
 /* ---------- export ---------- */
+$('#expDuck').addEventListener('change', (e) => { S.duckMusic = e.target.checked; changed(); });
 let exporting = false;
 $('#btnExport').addEventListener('click', async () => {
   if (exporting) return;
@@ -176,7 +178,7 @@ $('#btnExport').addEventListener('click', async () => {
       burnCaptions: $('#expCaps').checked,
       duck: $('#expDuck').checked,
       filename: $('#expName').value.trim() || 'cutmint-video.mp4',
-      ui: { progress: (f, label) => { $('#expBar').style.width = Math.round(f * 100) + '%'; $('#expLabel').textContent = label; } }
+      ui: { progress: (f, label) => { $('#expBar').style.transform = 'scaleX(' + f + ')'; $('#expLabel').textContent = label; } }
     });
     status(`Exported ${res.duration.toFixed(1)}s MP4 (${(res.size / 1048576).toFixed(1)} MB)${res.usedAss ? ' with captions burned in' : ''}.`);
   } catch (e) {
@@ -209,9 +211,13 @@ function renderProjects() {
   if (document.activeElement !== nameInput) nameInput.value = S.name;
   const { activeId, projects } = listSavedProjects();
   const mine = projects.find(p => p.id === activeId);
-  $('#projSavedNote').textContent = mine
+  $('#projSavedNote').textContent = !persistOk
+    ? "⚠ Couldn't save on this device — storage is full or blocked. Export a project bundle to keep your work."
+    : mine
     ? 'Auto-saved on this device · last saved ' + new Date(mine.savedAt).toLocaleString()
     : 'Auto-saves on this device as you work.';
+  const duckBox = $('#expDuck');
+  if (duckBox && document.activeElement !== duckBox) duckBox.checked = !!S.duckMusic;
   const list = $('#projList');
   list.innerHTML = projects.map(p => {
     const bits = [];
@@ -355,7 +361,10 @@ function updateStageShape() {
   stage.style.aspectRatio = dims.w + ' / ' + dims.h;
   stage.style.maxWidth = dims.h > dims.w ? '400px' : dims.h === dims.w ? '560px' : '';
   stage.style.margin = '0 auto';
-  $('#shapeLabel').textContent = 'Preview shape: ' + dims.label + ' — export renders exactly ' + dims.w + '×' + dims.h + '.';
+  const crop = preset === 'shorts' || preset === 'square';
+  stage.dataset.fit = crop ? 'crop' : 'pad';
+  $('#shapeLabel').textContent = 'Preview shape: ' + dims.label + ' — export renders exactly ' + dims.w + '×' + dims.h +
+    (crop ? ' — centre-cropped to fill.' : ' — letterboxed, full frame kept.');
   const guides = $('#safeGuides');
   if ($('#guidesToggle').checked) {
     guides.style.display = 'block';
@@ -375,11 +384,20 @@ function renderBeat() {
   const b = S.beat || { bpm: 120, enabled: false };
   const bpmInput = $('#beatBpm');
   if (document.activeElement !== bpmInput) bpmInput.value = b.bpm;
+  const offInput = $('#beatOffset');
+  if (offInput && document.activeElement !== offInput) offInput.value = b.offset || 0;
   $('#beatOn').checked = !!b.enabled;
   $('#beatStatus').textContent = b.enabled
-    ? 'Beat grid: ON at ' + b.bpm + ' BPM — splits, clip end trims, caption and music moves snap to the beat, and the grid is drawn on the timeline.'
+    ? 'Beat grid: ON at ' + b.bpm + ' BPM' + ((b.offset || 0) > 0 ? ', first beat offset by ' + (b.offset || 0) + 's' : '') + ' — splits, clip end trims, caption and music moves snap to the beat, and the grid is drawn on the timeline.'
     : 'Beat grid: off (default). Your cuts stay exactly where you put them.';
 }
+const beatOffsetEl = $('#beatOffset');
+if (beatOffsetEl) beatOffsetEl.addEventListener('change', (e) => {
+  const v = parseFloat(e.target.value);
+  S.beat.offset = clamp(Number.isFinite(v) ? v : 0, 0, 2);
+  e.target.value = S.beat.offset;
+  changed();
+});
 $('#beatBpm').addEventListener('change', (e) => {
   const v = parseFloat(e.target.value);
   if (validBpm(v)) { S.beat.bpm = Math.round(v * 10) / 10; changed(); }
@@ -417,7 +435,10 @@ $('#bundleImport').addEventListener('change', async (e) => {
   const f = e.target.files[0];
   e.target.value = '';
   if (!f) return;
-  const r = importBundleText(await f.text());
+  let text;
+  try { text = await f.text(); }
+  catch (err) { status('Bundle not imported: that file could not be read.'); return; }
+  const r = importBundleText(text);
   if (!r.ok) { status('Bundle not imported: ' + r.error); return; }
   preview.pause();
   if (openProject(r.id)) {
@@ -425,6 +446,8 @@ $('#bundleImport').addEventListener('change', async (e) => {
     status(S.media.some(m => m.missing)
       ? 'Bundle imported as “' + r.name + '” and added to My Projects (nothing else was changed). Its files are not in the bundle — re-select them in the media bin; only an exact name + size match re-links, a wrong file is refused.'
       : 'Bundle imported as “' + r.name + '” and added to My Projects.');
+  } else {
+    status('Bundle imported as “' + r.name + '” and added to My Projects, but it could not be opened — try Resume under My Projects.');
   }
 });
 

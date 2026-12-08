@@ -30,22 +30,26 @@ function probe(file, kind, url) {
     if (kind === 'image') {
       const img = new Image();
       img.onload = () => resolve({ dur: 0, w: img.naturalWidth, h: img.naturalHeight });
-      img.onerror = () => resolve({ dur: 0, w: 0, h: 0 });
+      img.onerror = () => resolve({ dur: 0, w: 0, h: 0, failed: true });
       img.src = url;
       return;
     }
     const el = document.createElement(kind);
     el.preload = 'metadata'; el.muted = true; el.src = url;
-    const done = () => resolve({ dur: el.duration || 0, w: el.videoWidth || 0, h: el.videoHeight || 0 });
-    el.onloadedmetadata = done;
-    el.onerror = done;
-    setTimeout(done, 5000);
+    let settled = false;
+    const done = (failed) => {
+      if (settled) return; settled = true;
+      resolve({ dur: el.duration || 0, w: el.videoWidth || 0, h: el.videoHeight || 0, ...(failed ? { failed: true } : {}) });
+    };
+    el.onloadedmetadata = () => done(false);
+    el.onerror = () => done(true);
+    setTimeout(() => done(true), 5000);
   });
 }
 
 export async function addFiles(fileList, status) {
   const list = [...fileList];
-  let added = 0;
+  let added = 0, probeFailed = 0;
   for (const file of list) {
     if (S.media.length >= MAX_FILES) { status(`Bin is full (${MAX_FILES} files max).`); break; }
     const kind = kindOf(file);
@@ -61,11 +65,13 @@ export async function addFiles(fileList, status) {
     }
     const id = uid('m');
     const meta = await probe(file, kind, url);
+    if (meta.failed) probeFailed++;
     files.set(id, { file, url });
-    S.media.push({ id, name: file.name, kind, dur: meta.dur, w: meta.w, h: meta.h, size: file.size, builtin: false, missing: false, hasAudio: kind !== 'image' });
+    S.media.push({ id, name: file.name, kind, dur: meta.dur, w: meta.w, h: meta.h, size: file.size, builtin: false, missing: false, hasAudio: kind !== 'image', probeFailed: !!meta.failed });
     added++;
   }
-  if (added) status(added + ' file' + (added > 1 ? 's' : '') + ' added. Nothing was uploaded — files stay on your device.');
+  if (added) status(added + ' file' + (added > 1 ? 's' : '') + ' added. Nothing was uploaded — files stay on your device.' +
+    (probeFailed ? ' ⚠ ' + probeFailed + ' file' + (probeFailed > 1 ? 's' : '') + ' couldn\'t be read — they may be corrupt (marked ⚠ in the bin).' : ''));
   changed();
   return added;
 }
@@ -102,7 +108,7 @@ export function renderBin(root, status) {
     return `<div class="bin-item${m.missing ? ' missing' : ''}" data-id="${m.id}">
       <div class="bin-thumb">${thumb}</div>
       <div class="bin-meta"><b>${escapeHtml(m.name)}</b>
-        <span>${m.kind}${m.dur ? ' · ' + fmtClock(m.dur) : ''}${m.size ? ' · ' + (m.size / 1048576).toFixed(1) + ' MB' : ''}${m.builtin ? ' · built-in' : ''}${m.missing ? ' · <em>re-link needed</em>' : ''}</span></div>
+        <span>${m.kind}${m.dur ? ' · ' + fmtClock(m.dur) : ''}${m.size ? ' · ' + (m.size / 1048576).toFixed(1) + ' MB' : ''}${m.builtin ? ' · built-in' : ''}${m.missing ? ' · <em>re-link needed</em>' : ''}${m.probeFailed ? ' · <em>⚠ couldn\'t read this file — it may be corrupt</em>' : ''}</span></div>
       <div class="bin-actions">
         ${m.kind !== 'audio' ? `<button data-act="timeline" title="Add to timeline">+ Timeline</button>` : ''}
         ${m.kind === 'audio' ? `<button data-act="music" title="Add as music">+ Music</button>` : ''}

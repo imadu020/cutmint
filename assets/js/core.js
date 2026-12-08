@@ -280,11 +280,13 @@ export function keepRanges(duration, silences, padding = 0.15, minSeg = 0.4) {
 
 /* ---------- Transitions ----------
    A clip may carry transitionOut: 'none' | 'fade' (crossfade) | 'black'
-   (dip to black) and transitionDur (seconds). Crossfades overlap the two
-   clips, shortening total runtime; dips do not. */
+   (dip to black) and transitionDur (seconds). BOTH overlap the two clips
+   in the export: joinArgs renders 'black' as an overlapping fadeblack
+   xfade, exactly like 'fade' — so both shorten total runtime by the
+   transition duration, and the timeline maths here must match. */
 export function transitionOverlap(clips, i) {
   const c = clips[i];
-  if (!c || c.transitionOut !== 'fade' || i >= clips.length - 1) return 0;
+  if (!c || (c.transitionOut !== 'fade' && c.transitionOut !== 'black') || i >= clips.length - 1) return 0;
   const a = (c.out - c.in) / (c.speed || 1), b = (clips[i + 1].out - clips[i + 1].in) / (clips[i + 1].speed || 1);
   return Math.min(c.transitionDur || 0.5, a / 2, b / 2);
 }

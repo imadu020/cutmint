@@ -156,14 +156,24 @@ test('keepRanges: no silence returns the whole clip', () => {
 });
 
 /* --- Transitions --- */
-test('transitions: crossfade overlap shortens EDL, dip does not', () => {
+test('transitions: crossfade AND dip-to-black overlaps shorten EDL (export is truth)', () => {
   const clips = [
     { in: 0, out: 4, speed: 1, transitionOut: 'fade', transitionDur: 0.5 },
     { in: 0, out: 4, speed: 1, transitionOut: 'black', transitionDur: 0.5 },
     { in: 0, out: 4, speed: 1 }
   ];
-  assert.ok(near(C.edlDurationT(clips), 12 - 0.5, 1e-9), 'got ' + C.edlDurationT(clips));
+  // joinArgs renders 'black' as an overlapping fadeblack xfade, so the
+  // dip overlaps just like the crossfade: 12 − 0.5 − 0.5.
+  assert.ok(near(C.edlDurationT(clips), 12 - 0.5 - 0.5, 1e-9), 'got ' + C.edlDurationT(clips));
   assert.equal(C.transitionOverlap(clips, 2), 0);
+});
+test('transitions: two 4s clips with a 0.5s black dip give edlDurationT 7.5', () => {
+  const clips = [
+    { in: 0, out: 4, speed: 1, transitionOut: 'black', transitionDur: 0.5 },
+    { in: 0, out: 4, speed: 1 }
+  ];
+  assert.ok(near(C.transitionOverlap(clips, 0), 0.5, 1e-9), 'overlap got ' + C.transitionOverlap(clips, 0));
+  assert.ok(near(C.edlDurationT(clips), 7.5, 1e-9), 'got ' + C.edlDurationT(clips));
 });
 
 /* --- ffargs (export argument builders) --- */

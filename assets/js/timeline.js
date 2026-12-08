@@ -87,7 +87,7 @@ export class Timeline {
       const missing = !m || m.missing ? ' missing' : '';
       return `<div class="blk clip${sel}${missing}" data-type="clip" data-id="${c.id}" data-idx="${i}"
         style="left:${starts[i] * this.px}px;width:${Math.max(14, clipLen(c) * this.px)}px">
-        <span class="trim l" data-edge="l"></span>
+        ${m && m.kind === 'image' ? '' : '<span class="trim l" data-edge="l"></span>'}
         <span class="blk-name">${m ? escapeHtml(m.name) : 'missing file'}</span>
         <span class="blk-sub">${(c.out - c.in).toFixed(1)}s${c.transitionOut && c.transitionOut !== 'none' ? ' · ' + c.transitionOut : ''}</span>
         <span class="trim r" data-edge="r"></span></div>`;

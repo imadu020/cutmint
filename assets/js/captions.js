@@ -1,7 +1,7 @@
 /* CutMint captions: list + SRT import/export + style controls +
    speech-recognition auto-captions (Web Speech API). */
 import { S, uid, changed, clipStarts, clipLen } from './state.js';
-import { parseSrt, toSrt, clamp, fmtClock, applyCaptionPreset } from './core.js';
+import { parseSrt, toSrt, clamp, fmtClock, applyCaptionPreset, CAPTION_STYLE_PRESETS } from './core.js';
 import { escapeHtml } from './timeline.js';
 
 export function renderCaptionsPanel(root, preview, status) {
@@ -20,7 +20,7 @@ export function renderCaptionsPanel(root, preview, status) {
         bg = root.querySelector('#capBg'), pos = root.querySelector('#capPos'),
         preset = root.querySelector('#capPreset');
   if (size) { size.value = st.size; color.value = st.color; bg.checked = !!st.bg; pos.value = st.position; }
-  if (preset) preset.value = st.preset || '';
+  if (preset) preset.value = (st.preset && CAPTION_STYLE_PRESETS[st.preset]) ? st.preset : 'classic';
 }
 
 export function wireCaptionsPanel(root, preview, status) {
@@ -54,10 +54,12 @@ export function wireCaptionsPanel(root, preview, status) {
     changed();
   });
   root.querySelector('#capSrtExport').addEventListener('click', () => {
+    if (!S.captions.length) { status('No captions to export yet'); return; }
     const blob = new Blob([toSrt(S.captions)], { type: 'text/plain' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = 'captions.srt'; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    status('captions.srt downloaded — ' + S.captions.length + ' cue' + (S.captions.length > 1 ? 's' : '') + '.');
   });
 }
 
@@ -103,15 +105,21 @@ export function startSpeechCaptions({ clipId, lang, preview, status, onState }) 
   };
   rec.onend = () => { if (running) { try { rec.start(); } catch (e) {} } };
   rec.onerror = (e) => {
-    if (e.error === 'not-allowed') { status('Microphone permission was blocked — speech captions need mic access because the browser listens while the clip plays.'); stop(); }
+    if (!running) return;
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+      status('Microphone permission was blocked — speech captions need mic access because the browser listens while the clip plays.');
+    } else {
+      status('Speech captions stopped (' + (e.error || 'unknown error') + ') — the recogniser is no longer listening. Cues captured so far are kept.');
+    }
+    stop(true);
   };
-  function stop() {
+  function stop(quiet) {
     if (!running) return;
     running = false;
     clearInterval(poll);
     try { rec.stop(); } catch (e) {}
     preview.pause();
-    status('Speech captions finished for this clip. Check the cues on the caption track — timings are approximate, drag to fix.');
+    if (!quiet) status('Speech captions finished for this clip. Check the cues on the caption track — timings are approximate, drag to fix.');
     if (onState) onState(false);
   }
   try { rec.start(); } catch (e) { status('Could not start speech recognition: ' + e.message); return null; }
