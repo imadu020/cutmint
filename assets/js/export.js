@@ -78,7 +78,7 @@ function drawTextPng(tx, W, H) {
   }, W, H);
 }
 
-export async function runExport({ preset, burnCaptions, duck, filename, ui }) {
+export async function runExport({ preset, burnCaptions, duck, filename, ui, normalize = false }) {
   const { w: W, h: H } = PRESETS[preset]; // PRESETS keys are lowercase w/h — the old {W,H} destructure was undefined, making every caption/text PNG a 0x0 canvas (toBlob -> null crash in the browser export path)
   const setP = (frac, label) => ui.progress(clamp(frac, 0, 1), label);
   const totalDur = S.clips.reduce((a, c) => a + clipLen(c), 0);
@@ -92,7 +92,7 @@ export async function runExport({ preset, burnCaptions, duck, filename, ui }) {
   try {
     // 1) inputs
     const mediaIndex = new Map();
-    const usedMedia = [...new Set([...S.clips.map(c => c.mediaId), ...S.audioClips.map(a => a.mediaId)])];
+    const usedMedia = [...new Set([...S.clips.map(c => c.mediaId), ...S.audioClips.map(a => a.mediaId), ...(S.overlays || []).map(o => o.mediaId)])];
     let n = 0;
     for (const mid of usedMedia) {
       const m = mediaById(mid);
@@ -113,10 +113,10 @@ export async function runExport({ preset, burnCaptions, duck, filename, ui }) {
     const renderJobs = [];
     S.clips.forEach((clip, ci) => {
       const subs = expandSpeedCurve(clip);
-      subs.forEach((sub, si) => renderJobs.push({ sub, clip, ci, last: si === subs.length - 1 }));
+      subs.forEach((sub, si) => renderJobs.push({ sub, clip, ci, first: si === 0, last: si === subs.length - 1, multi: subs.length > 1 }));
     });
     for (let j = 0; j < renderJobs.length; j++) {
-      const { sub, clip, ci, last } = renderJobs[j];
+      const { sub, clip, ci, first, last, multi } = renderJobs[j];
       const m = mediaById(clip.mediaId);
       const out = `seg${j}.mp4`;
       setP(0.08 + 0.55 * (j / renderJobs.length), `Rendering clip ${ci + 1} of ${S.clips.length}…`);
@@ -124,7 +124,14 @@ export async function runExport({ preset, burnCaptions, duck, filename, ui }) {
         const len = clipLen(sub);
         if (len > 0) setP(0.08 + 0.55 * ((j + Math.min(1, time / 1e6 / len)) / renderJobs.length), `Rendering clip ${ci + 1} of ${S.clips.length}…`);
       });
-      await ffw.exec(segmentArgs(sub, { kind: m.kind, hasAudio: m.hasAudio !== false, w: m.w, h: m.h }, mediaIndex.get(clip.mediaId), out, preset,
+      // A curve expansion renders one clip as several sub-segments:
+      // the clip's fades belong to its true edges only (fade-in on the
+      // first sub-segment, fade-out on the last); flips/reverse/grade
+      // ride on every sub-segment via the spread in expandSpeedCurve.
+      const segClip = multi
+        ? { ...sub, fadeIn: first ? clip.fadeIn : 0, fadeOut: last ? clip.fadeOut : 0 }
+        : sub;
+      await ffw.exec(segmentArgs(segClip, { kind: m.kind, hasAudio: m.hasAudio !== false, w: m.w, h: m.h }, mediaIndex.get(clip.mediaId), out, preset,
         { canvasBg: S.canvasBg, canvasColor: S.canvasColor }));
       written.push(out);
       segInfos.push({
@@ -149,8 +156,21 @@ export async function runExport({ preset, burnCaptions, duck, filename, ui }) {
     // 4) final pass (music + captions + text)
     const music = S.audioClips.map((a, i) => ({
       name: mediaIndex.get(a.mediaId), in: a.in, out: a.out, span: a.span || (a.out - a.in),
-      start: a.start, volume: a.volume, loop: a.loop
+      start: a.start, volume: a.volume, loop: a.loop, fadeIn: a.fadeIn || 0, fadeOut: a.fadeOut || 0
     }));
+    /* Image overlays: geometry in output pixels, mirroring the stage
+       preview exactly (width = scale × frame width; x/y are
+       fractions of the free space, so 0 pins an edge, 1 the other). */
+    const overlayArgs = (S.overlays || []).map(o => {
+      const m = mediaById(o.mediaId);
+      const wPx = Math.max(2, Math.round(o.scale * W));
+      const hPx = (m && m.w && m.h) ? wPx * (m.h / m.w) : wPx;
+      return {
+        name: mediaIndex.get(o.mediaId), w: wPx,
+        x: o.x * Math.max(0, W - wPx), y: o.y * Math.max(0, H - hPx),
+        opacity: o.opacity === undefined ? 1 : o.opacity, start: o.start, end: o.end
+      };
+    }).filter(o => o.name);
     /* Captions ALWAYS take the PNG-overlay path in the browser engine —
        never libass. probeFilters() reports a subtitles filter in the
        pinned @ffmpeg/core 0.12.10 wasm build, but that libass has NO font
@@ -185,7 +205,7 @@ export async function runExport({ preset, burnCaptions, duck, filename, ui }) {
       await write(name, tx.styleId ? await drawStyledTextPng(tx, W, H) : await drawTextPng(tx, W, H));
       textPngs.push({ name, start: tx.start, end: tx.end, anim: (tx.anim && typeof tx.anim === 'object') ? tx.anim : null });
     }
-    const fp = finalPassArgs({ base: current, music, assName, captionPngs, textPngs, duck }, 'final.mp4', joinedDur);
+    const fp = finalPassArgs({ base: current, music, assName, captionPngs, textPngs, duck, overlays: overlayArgs, normalize }, 'final.mp4', joinedDur);
     if (fp) {
       setP(0.8, 'Mixing music and burning captions…');
       ffw.setProgress(({ time }) => setP(0.8 + 0.15 * Math.min(1, time / 1e6 / Math.max(1, joinedDur)), 'Mixing music and burning captions…'));

@@ -3,16 +3,31 @@
    element cannot blend two clips); dip-to-black fades the front element.
    The music track plays through one audio element. Captions and text
    overlays are DOM layers rendered with the same style the export burns in. */
-import { S, files, mediaById, clipStarts, clipLen, timelineDuration, audioSpan } from './state.js';
-import { clamp } from './core.js';
-import { adjToCss } from './filters.js';
-import { canvasFitMath } from './ffargs.js';
+import { S, files, mediaById, clipStarts, clipLen, timelineDuration, audioSpan, changed } from './state.js';
+import { clamp, transitionOverlap } from './core.js';
+import { adjToCss, adjSvgParts } from './filters.js';
+import { canvasFitMath, curveSourceAt, curveRateAt } from './ffargs.js';
 import { activeWordIndexAt } from './captions.js';
+
+/* Map a clip's timeline-local time to the source time the preview
+   must show — the SAME map the export renders by: speed curves via
+   ffargs.curveSourceAt (slice-table identical to the expansion),
+   reverse by walking the span backwards. */
+function mapSrcT(clip, local) {
+  if (clip.reverse) return clip.out - local * (clip.speed || 1);
+  return clip.in + curveSourceAt(clip, local);
+}
+function mapRate(clip, local) {
+  if (clip.reverse) return clip.speed || 1;
+  return curveRateAt(clip, local);
+}
 const esc = (t) => String(t).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 
 export class Preview {
   constructor(els, onTick) {
     this.vA = els.videoA; this.vB = els.videoB; this.img = els.img;
+    this.imgB = els.imgB || null;
+    this.ovLayer = els.overlayLayer || null;
     this.capEl = els.caption; this.textEl = els.text;
     this.mus = els.music;
     this.onTick = onTick || (() => {});
@@ -34,17 +49,21 @@ export class Preview {
     return { media: m, url: f ? f.url : null };
   }
 
-  _loadVideo(el, clip, sourceTime) {
+  _loadVideo(el, clip, sourceTime, local) {
     const { media, url } = this._srcFor(clip);
     if (!media || !url || media.kind === 'image') { el.dataset.cid = ''; return false; }
     if (el.dataset.cid !== clip.id) {
       el.dataset.cid = clip.id;
       el.src = url;
-      el.playbackRate = clip.speed || 1;
     }
+    el.playbackRate = mapRate(clip, local || 0);
     el.muted = !!clip.muted;
     el.volume = clamp(clip.volume ?? 1, 0, 1);
-    if (Math.abs(el.currentTime - sourceTime) > 0.35) {
+    // Reversed clips are seek-scrubbed (an element cannot play
+    // backwards), so they need a tight drift threshold; normal clips
+    // free-run and only correct on coarse drift.
+    const tol = clip.reverse ? 0.04 : 0.35;
+    if (Math.abs(el.currentTime - sourceTime) > tol) {
       try { el.currentTime = clamp(sourceTime, 0, Math.max(0, (media.dur || sourceTime) - 0.02)); } catch (e) {}
     }
     return true;
@@ -55,76 +74,235 @@ export class Preview {
     this.t = t;
     const starts = clipStarts();
     const dur = this.duration();
-    // find current + next
     let cur = -1;
     for (let i = S.clips.length - 1; i >= 0; i--) if (t >= starts[i] - 1e-6) { cur = i; break; }
-    if (!S.clips.length) { this._showEmpty(); this._overlays(t); return; }
+    if (!S.clips.length) { this._showEmpty(); this._overlays(t); this._imageOverlays(t); return; }
     if (cur < 0) cur = 0;
-    const clip = S.clips[cur];
-    const local = t - starts[cur];
-    const srcT = clip.in + local * (clip.speed || 1);
+
+    /* Front/back assignment. Normally the front layer is the clip
+       under the playhead. Inside a transition's overlap window the
+       OUTGOING clip is still on screen with the incoming one
+       blending over it, so the roles swap: front = outgoing (the
+       previous clip, near its end), back = incoming (the current
+       clip, near its start), progress k = local/d. (The overlap
+       window belongs to the incoming clip's start in clipStarts()
+       maths — checking only the outgoing clip's tail, the way a
+       naive front=cur model does, can never fire.) */
+    let front = { clip: S.clips[cur], local: t - starts[cur], idx: cur };
+    let back = null, blendK = 0, blendType = null, blendD = 0;
+    if (cur > 0) {
+      const dIn = transitionOverlap(S.clips, cur - 1);
+      if (dIn > 0 && front.local < dIn) {
+        const prev = S.clips[cur - 1];
+        back = { clip: front.clip, local: front.local, idx: cur };
+        front = { clip: prev, local: clipLen(prev) - dIn + back.local, idx: cur - 1 };
+        blendK = back.local / dIn;
+        blendType = prev.transitionOut;
+        blendD = dIn;
+      }
+    }
+    const clip = front.clip;
+    const local = front.local;
+    const srcT = mapSrcT(clip, local);
     const { media } = this._srcFor(clip);
-    // front layer
-    let frontOpacity = 1;
-    if (media && media.kind === 'image') {
+    const stageEl = this.vA.parentElement;
+    const cropFit = stageEl && stageEl.dataset.fit === 'crop';
+
+    /* Per-element look: CSS filter functions + (when temperature /
+       tint / sharpen are active) the element's own SVG filter whose
+       feColorMatrix carries the EXACT export channel gains and whose
+       feConvolveMatrix carries PhotoMint's sharpen kernel — see
+       filters.adjSvgParts. Plus focus-crop positioning and flips,
+       mirroring segmentArgs (hflip/vflip run before the fit). */
+    const applyLook = (el, cl, svgId) => {
+      const parts = adjSvgParts(cl.adj);
+      let filter = adjToCss(cl.adj);
+      if (parts && svgId) {
+        const svg = document.getElementById(svgId);
+        if (svg) {
+          const m = svg.querySelector('feColorMatrix');
+          const k = svg.querySelector('feConvolveMatrix');
+          if (m) m.setAttribute('values', parts.matrix);
+          if (k) k.setAttribute('kernelMatrix', parts.kernel);
+          filter = (filter === 'none' ? '' : filter + ' ') + 'url(#' + svgId + ')';
+        }
+      }
+      el.style.filter = filter;
+      const tf = [];
+      if (cropFit) {
+        const fx = ((cl.focusX ?? 0.5) * 100), fy = ((cl.focusY ?? 0.5) * 100);
+        el.style.objectPosition = fx + '% ' + fy + '%';
+        el.style.transformOrigin = fx + '% ' + fy + '%';
+        if (cl.zoom && cl.zoom > 1) tf.push('scale(' + cl.zoom + ')');
+      } else { el.style.objectPosition = ''; el.style.transformOrigin = ''; }
+      if (cl.flipH) tf.push('scaleX(-1)');
+      if (cl.flipV) tf.push('scaleY(-1)');
+      el.style.transform = tf.join(' ');
+      el.style.clipPath = '';
+      el.style.zIndex = '';
+    };
+
+    // FRONT layer (video element or image element).
+    const frontIsImg = !!(media && media.kind === 'image');
+    const frontEl = frontIsImg ? this.img : this.vA;
+    if (frontIsImg) {
       this.img.style.display = 'block';
       const f = files.get(media.id);
       if (f && this.img.dataset.mid !== media.id) { this.img.dataset.mid = media.id; this.img.src = f.url; }
       this.vA.style.opacity = '0';
     } else {
       this.img.style.display = 'none';
-      this._loadVideo(this.vA, clip, srcT);
-      this.vA.style.opacity = '1';
+      this._loadVideo(this.vA, clip, srcT, local);
     }
-    // per-clip colour grade + focus crop (preview mirrors export)
-    const adjCss = adjToCss(clip.adj);
-    const stageEl = this.vA.parentElement;
-    const cropFit = stageEl && stageEl.dataset.fit === 'crop';
-    const applyLook = (el, cl) => {
-      el.style.filter = adjToCss(cl.adj);
-      if (cropFit) {
-        const fx = ((cl.focusX ?? 0.5) * 100), fy = ((cl.focusY ?? 0.5) * 100);
-        el.style.objectPosition = fx + '% ' + fy + '%';
-        el.style.transformOrigin = fx + '% ' + fy + '%';
-        el.style.transform = (cl.zoom && cl.zoom > 1) ? 'scale(' + cl.zoom + ')' : '';
-      } else { el.style.objectPosition = ''; el.style.transform = ''; }
-    };
-    if (media && media.kind === 'image') applyLook(this.img, clip); else applyLook(this.vA, clip);
+    applyLook(frontEl, clip, frontIsImg ? 'adjSvgI' : 'adjSvgA');
     this._canvasBg(media, srcT);
-    // transition layer
-    const nxt = cur + 1 < S.clips.length ? S.clips[cur + 1] : null;
-    let backOpacity = 0;
-    if (nxt && clip.transitionOut && clip.transitionOut !== 'none') {
-      const d = Math.min(clip.transitionDur || 0.5, clipLen(clip) / 2, clipLen(nxt) / 2);
-      const remain = clipLen(clip) - local;
-      if (clip.transitionOut === 'fade' && remain < d && d > 0) {
-        const k = 1 - remain / d; // 0..1 progress into the fade
-        const nsrc = nxt.in + (local - (clipLen(clip) - d)) * (nxt.speed || 1);
-        const nm = mediaById(nxt.mediaId);
-        if (nm && nm.kind !== 'image') { this._loadVideo(this.vB, nxt, Math.max(nxt.in, nsrc)); this.vB.style.filter = adjToCss(nxt.adj); this.vB.style.opacity = String(k); backOpacity = k; }
-        frontOpacity = 1;
-      } else if (clip.transitionOut === 'black' && remain < d && d > 0) {
-        const half = d / 2;
-        frontOpacity = remain > half ? clamp((remain - half) / half, 0, 1) : 0;
-        if (remain <= half) {
-          const nsrc = nxt.in + (d - remain) * (nxt.speed || 1);
-          const nm = mediaById(nxt.mediaId);
-          if (nm && nm.kind !== 'image') { this._loadVideo(this.vB, nxt, Math.max(nxt.in, nsrc)); this.vB.style.opacity = String(clamp((half - remain) / half, 0, 1)); backOpacity = 1; }
+
+    // BACK layer = the incoming clip, only inside the blend window.
+    let backActive = false;
+    let frontOpacity = 1;
+    let backEl = null;
+    if (stageEl) stageEl.style.background = '';
+    if (back) {
+      const nm = mediaById(back.clip.mediaId);
+      const backIsImg = !!(nm && nm.kind === 'image');
+      backEl = backIsImg ? this.imgB : this.vB;
+      if (backEl) {
+        backActive = true;
+        if (backIsImg) {
+          backEl.style.display = 'block';
+          const f = files.get(nm.id);
+          if (f && backEl.dataset.mid !== nm.id) { backEl.dataset.mid = nm.id; backEl.src = f.url; }
+        } else {
+          this._loadVideo(this.vB, back.clip, mapSrcT(back.clip, Math.max(0, back.local)), Math.max(0, back.local));
+        }
+        applyLook(backEl, back.clip, backIsImg ? 'adjSvgI2' : 'adjSvgB');
+        const type = blendType;
+        const k = blendK;
+        const pct = (v) => Math.round(v * 1000) / 10 + '%';
+        backEl.style.opacity = '1';
+        frontEl.style.zIndex = '2'; backEl.style.zIndex = '1';
+        if (type === 'fade' || type === 'dissolve' || type === 'pixelize') {
+          // pixelize has no CSS equivalent — it previews as a fade;
+          // the export renders the real pixelize xfade.
+          backEl.style.opacity = String(k);
+        } else if (type === 'black' || type === 'white') {
+          if (type === 'white' && stageEl) stageEl.style.background = '#fff';
+          if (k < 0.5) { frontOpacity = clamp(1 - k * 2, 0, 1); backEl.style.opacity = '0'; }
+          else backEl.style.opacity = String(clamp((k - 0.5) * 2, 0, 1));
+        } else if (type === 'wipeleft') backEl.style.clipPath = 'inset(0 0 0 ' + pct(1 - k) + ')';
+        else if (type === 'wiperight') backEl.style.clipPath = 'inset(0 ' + pct(1 - k) + ' 0 0)';
+        else if (type === 'wipeup') backEl.style.clipPath = 'inset(' + pct(1 - k) + ' 0 0 0)';
+        else if (type === 'wipedown') backEl.style.clipPath = 'inset(0 0 ' + pct(1 - k) + ' 0)';
+        else if (type === 'slideleft') backEl.style.transform = (backEl.style.transform ? backEl.style.transform + ' ' : '') + 'translateX(' + pct(1 - k) + ')';
+        else if (type === 'slideright') backEl.style.transform = (backEl.style.transform ? backEl.style.transform + ' ' : '') + 'translateX(-' + pct(1 - k) + ')';
+        else if (type === 'slideup') backEl.style.transform = (backEl.style.transform ? backEl.style.transform + ' ' : '') + 'translateY(' + pct(1 - k) + ')';
+        else if (type === 'slidedown') backEl.style.transform = (backEl.style.transform ? backEl.style.transform + ' ' : '') + 'translateY(-' + pct(1 - k) + ')';
+        else if (type === 'circleopen' || type === 'radial') {
+          backEl.style.zIndex = '3'; frontEl.style.zIndex = '2';
+          backEl.style.clipPath = 'circle(' + pct(k * 0.75) + ' at 50% 50%)';
+        } else if (type === 'circleclose') {
+          frontEl.style.clipPath = 'circle(' + pct((1 - k) * 0.75) + ' at 50% 50%)';
         }
       }
     }
-    this.vA.style.opacity = String(frontOpacity);
-    if (!backOpacity) this.vB.style.opacity = '0';
-    // play/pause the elements
-    for (const [el, active] of [[this.vA, true], [this.vB, backOpacity > 0]]) {
+    if (!backActive) {
+      this.vB.style.opacity = '0';
+      if (this.imgB) { this.imgB.style.opacity = '0'; this.imgB.style.display = 'none'; }
+    }
+    // Clip fade in/out (suppressed while a transition owns the
+    // window — the transition IS the fade there).
+    let fadeK = 1;
+    const lenA = clipLen(clip);
+    if (!backActive && clip.fadeIn && local < clip.fadeIn) {
+      fadeK = Math.min(fadeK, clamp(local / clip.fadeIn, 0, 1));
+    }
+    if (!backActive && clip.fadeOut && lenA - local < clip.fadeOut) {
+      fadeK = Math.min(fadeK, clamp((lenA - local) / clip.fadeOut, 0, 1));
+    }
+    frontEl.style.opacity = String(frontOpacity * fadeK);
+    // Play/pause the elements (reversed clips never free-run: they
+    // are scrubbed by the seek in _loadVideo on every frame).
+    for (const [el, active, cl] of [[this.vA, !frontIsImg, clip], [this.vB, backActive && backEl === this.vB, back && back.clip]]) {
       if (!el.dataset.cid) continue;
-      if (this.playing && active) { el.play().catch(() => {}); }
-      else if (!this.playing || !active) { try { el.pause(); } catch (e) {} }
+      if (this.playing && active && !(cl && cl.reverse)) { el.play().catch(() => {}); }
+      else { try { el.pause(); } catch (e) {} }
     }
     this.curIdx = cur;
     this._music(t);
     this._overlays(t);
+    this._imageOverlays(t);
     if (t >= dur && dur > 0) this.pause();
+  }
+
+  /* Image overlays (logos / stickers / PIP stills): absolutely
+     positioned <img>s over the stage, draggable. Geometry mirrors
+     export.js exactly: width = scale × frame width; left/top are
+     the overlay's x/y fractions of the FREE space (frame minus the
+     overlay's own size), so x=0 pins left, x=1 pins right. */
+  _imageOverlays(t) {
+    const layer = this.ovLayer;
+    if (!layer) return;
+    const stageEl = this.vA.parentElement;
+    const rect = stageEl.getBoundingClientRect();
+    const seen = new Set();
+    for (const ov of (S.overlays || [])) {
+      if (t < ov.start || t >= ov.end) continue;
+      const m = mediaById(ov.mediaId);
+      const f = m && files.get(m.id);
+      if (!m || !f || m.kind !== 'image') continue;
+      seen.add(ov.id);
+      let el = layer.querySelector('[data-ov="' + ov.id + '"]');
+      if (!el) {
+        el = document.createElement('img');
+        el.dataset.ov = ov.id;
+        el.alt = '';
+        el.draggable = false;
+        el.addEventListener('pointerdown', (e) => this._ovDragStart(e, ov.id));
+        layer.appendChild(el);
+      }
+      if (el.dataset.mid !== m.id) { el.dataset.mid = m.id; el.src = f.url; }
+      const wPx = ov.scale * rect.width;
+      const hPx = (m.w && m.h) ? wPx * (m.h / m.w) : wPx;
+      el.style.width = wPx + 'px';
+      el.style.left = (ov.x * Math.max(0, rect.width - wPx)) + 'px';
+      el.style.top = (ov.y * Math.max(0, rect.height - hPx)) + 'px';
+      el.style.opacity = String(ov.opacity === undefined ? 1 : ov.opacity);
+      el.classList.toggle('sel', !!(S.selected && S.selected.type === 'overlay' && S.selected.id === ov.id));
+    }
+    for (const el of [...layer.children]) if (!seen.has(el.dataset.ov)) el.remove();
+  }
+
+  _ovDragStart(e, id) {
+    e.preventDefault();
+    const ov = (S.overlays || []).find(o => o.id === id);
+    const layer = this.ovLayer;
+    if (!ov || !layer) return;
+    S.selected = { type: 'overlay', id };
+    changed();
+    const el = layer.querySelector('[data-ov="' + id + '"]');
+    const stageEl = this.vA.parentElement;
+    const m = mediaById(ov.mediaId);
+    const startX = e.clientX, startY = e.clientY;
+    const ox = ov.x, oy = ov.y;
+    const move = (ev) => {
+      const rect = stageEl.getBoundingClientRect();
+      const wPx = ov.scale * rect.width;
+      const hPx = (m && m.w && m.h) ? wPx * (m.h / m.w) : wPx;
+      const freeW = Math.max(1, rect.width - wPx), freeH = Math.max(1, rect.height - hPx);
+      ov.x = clamp(ox + (ev.clientX - startX) / freeW, 0, 1);
+      ov.y = clamp(oy + (ev.clientY - startY) / freeH, 0, 1);
+      if (el) {
+        el.style.left = (ov.x * freeW) + 'px';
+        el.style.top = (ov.y * freeH) + 'px';
+      }
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      changed();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
   }
 
   /* Canvas background mirroring (pad presets only): the stage's bars
@@ -167,6 +345,7 @@ export class Preview {
     if (bg) bg.style.display = 'none';
     this.vA.style.opacity = '0'; this.vB.style.opacity = '0';
     this.img.style.display = 'none';
+    if (this.imgB) this.imgB.style.display = 'none';
     this.musKey = '';
     try { this.mus.pause(); } catch (e) {}
   }

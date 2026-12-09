@@ -24,6 +24,7 @@ export class Timeline {
         <div class="tl-inner" id="tlInner">
           <div class="tl-ruler" id="tlRuler"></div>
           <div class="tl-track" data-track="video"><div class="tl-label">Video</div><div class="tl-lane" id="laneVideo"></div></div>
+          <div class="tl-track" data-track="overlay"><div class="tl-label">Overlay</div><div class="tl-lane" id="laneOverlay"></div></div>
           <div class="tl-track" data-track="audio"><div class="tl-label">Music</div><div class="tl-lane" id="laneAudio"></div></div>
           <div class="tl-track" data-track="caption"><div class="tl-label">Captions</div><div class="tl-lane" id="laneCap"></div></div>
           <div class="tl-track" data-track="text"><div class="tl-label">Text</div><div class="tl-lane" id="laneText"></div></div>
@@ -37,6 +38,7 @@ export class Timeline {
       ruler: this.root.querySelector('#tlRuler'), head: this.root.querySelector('#tlHead'),
       beats: this.root.querySelector('#tlBeats'),
       video: this.root.querySelector('#laneVideo'), audio: this.root.querySelector('#laneAudio'),
+      overlay: this.root.querySelector('#laneOverlay'),
       cap: this.root.querySelector('#laneCap'), text: this.root.querySelector('#laneText')
     };
     this.el.zoom.addEventListener('input', () => { this.px = +this.el.zoom.value; this.render(); });
@@ -100,6 +102,14 @@ export class Timeline {
         <span class="blk-name">♪ ${m ? escapeHtml(m.name) : 'missing'}</span>
         <span class="trim r" data-edge="r"></span></div>`;
     }).join('');
+    this.el.overlay.innerHTML = (S.overlays || []).map(o => {
+      const m = mediaById(o.mediaId);
+      const sel = S.selected && S.selected.type === 'overlay' && S.selected.id === o.id ? ' sel' : '';
+      return `<div class="blk overlay${sel}" data-type="overlay" data-id="${o.id}"
+        style="left:${o.start * this.px}px;width:${Math.max(12, (o.end - o.start) * this.px)}px">
+        <span class="blk-name">▣ ${m ? escapeHtml(m.name) : 'missing'}</span>
+        <span class="trim r" data-edge="r"></span></div>`;
+    }).join('');
     this.el.cap.innerHTML = S.captions.map(c => {
       const sel = S.selected && S.selected.type === 'caption' && S.selected.id === c.id ? ' sel' : '';
       return `<div class="blk cap${sel}" data-type="caption" data-id="${c.id}"
@@ -157,6 +167,7 @@ export class Timeline {
     if (type === 'audio') return S.audioClips.find(a => a.id === id);
     if (type === 'caption') return S.captions.find(c => c.id === id);
     if (type === 'text') return S.texts.find(x => x.id === id);
+    if (type === 'overlay') return (S.overlays || []).find(o => o.id === id);
     return null;
   }
 
@@ -196,7 +207,7 @@ export class Timeline {
       } else {
         item.start = snapCut(clamp(orig.start + dt, 0, 86400), S.beat);
       }
-    } else if (type === 'caption' || type === 'text') {
+    } else if (type === 'caption' || type === 'text' || type === 'overlay') {
       if (edge === 'r') item.end = snapCut(clamp(orig.end + dt, orig.start + 0.3, 86400), S.beat);
       else { const len = orig.end - orig.start; item.start = snapCut(clamp(orig.start + dt, 0, 86400), S.beat); item.end = item.start + len; }
     }

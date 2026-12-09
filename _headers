@@ -1,0 +1,6 @@
+# Assets are NOT fingerprinted (stable URLs across deploys), so a long
+# immutable cache would strand users on old code. One hour is the safe
+# win over the Pages default (max-age=0): repeat visits inside a
+# session skip revalidation, and no one is ever more than an hour stale.
+/assets/*
+  Cache-Control: public, max-age=3600

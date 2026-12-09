@@ -2,7 +2,7 @@
    run headlessly in the REAL app (served from this repo) at desktop
    1440×900 and mobile 390×844:
      1. Add captions (plain + one karaoke cue from a script)
-     2. Change a clip's speed (constant, then a curve — badge visible)
+     2. Change a clip's speed (constant, then a curve — preview must map it live, NO badge)
      3. Add music (a built-in loop)
      4. Apply a look (Drama) to a clip — stage filter must change
      5. Export 9:16 — a real MP4, ffprobe-verified 1080×1920
@@ -33,6 +33,9 @@ fs.mkdirSync(SHOTS, { recursive: true });
 
 /* test media: WebM (VP8) — decodable by stock Chromium, unlike H.264 */
 const MEDIA = '/tmp/cutmint-journey-clip.webm';
+const PNG = '/tmp/cutmint-journey-logo.png';
+execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y',
+  '-f', 'lavfi', '-i', 'color=c=0xFFCC00:size=200x200', '-frames:v', '1', PNG]);
 execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y',
   '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30:duration=3',
   '-f', 'lavfi', '-i', "aevalsrc='0.45*sin(2*PI*330*t)':s=48000:duration=3",
@@ -114,7 +117,7 @@ async function runViewport(vp, width, height, mobile) {
   await page.setInputFiles('#filePick', MEDIA);
   if (mobile) await page.click('[data-tool="media"]'); // opens the Media sheet so the bin is visible
   await page.waitForSelector('.bin-item', { timeout: 15000 });
-  await page.click('.bin-item button[data-act="timeline"]');
+  await tap('.bin-item button[data-act="timeline"]');
   await page.waitForSelector('#laneVideo .blk', { timeout: 10000 });
   check(vp, 'setup: clip on timeline', await S(async () => (await import('/assets/js/state.js')).S.clips.length === 1));
   await stageOk('setup');
@@ -148,8 +151,31 @@ async function runViewport(vp, width, height, mobile) {
   await setValue('#iSpeed', '1.5');
   check(vp, 'J2: constant speed 1.5x applied', await S(async () => (await import('/assets/js/state.js')).S.clips[0].speed === 1.5));
   await setValue('#iCurve', 'hero');
-  await page.waitForSelector('#curveBadge', { state: 'visible', timeout: 8000 });
-  check(vp, 'J2: speed curve set + export-only badge visible', await S(async () => (await import('/assets/js/state.js')).S.clips[0].speedCurve === 'hero'));
+  check(vp, 'J2: speed curve set, export-only badge GONE, curve graph shown', await S(async () => {
+    const st = await import('/assets/js/state.js');
+    return st.S.clips[0].speedCurve === 'hero' && !document.querySelector('#curveBadge')
+      && document.querySelector('#curveBox').style.display !== 'none';
+  }));
+  /* The preview must show the CURVED source frame: seek to local 1.0s
+     of the 2s (3s @1.5x) clip and compare the video element's time
+     against ffargs.curveSourceAt — and against the linear map, which
+     it must clearly differ from (hero races through the middle). */
+  const curveChk = await S(async () => {
+    const st = await import('/assets/js/state.js');
+    const F = await import('/assets/js/ffargs.js');
+    const clip = st.S.clips[0];
+    const seek = document.querySelector('#seekBar');
+    seek.value = '1.0';
+    seek.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 450));
+    const el = document.querySelector('#vidA');
+    return { got: el.currentTime, want: F.curveSourceAt(clip, 1.0), linear: 1.0 * (clip.speed || 1), rate: el.playbackRate, wantRate: F.curveRateAt(clip, 1.0) };
+  });
+  check(vp, 'J2: preview maps the curve (element time = curveSourceAt, not linear)',
+    Math.abs(curveChk.got - curveChk.want) < 0.45 && Math.abs(curveChk.want - curveChk.linear) > 0.25,
+    JSON.stringify(curveChk));
+  check(vp, 'J2: preview playbackRate follows the curve rate',
+    Math.abs(curveChk.rate - curveChk.wantRate) < 0.35, JSON.stringify(curveChk));
   await stageOk('J2 speed');
 
   /* Journey 3 — music: a built-in loop */
@@ -205,6 +231,107 @@ async function runViewport(vp, width, height, mobile) {
   await stageOk('J5 export');
   await page.screenshot({ path: path.join(SHOTS, vp + '-export.png') });
   check(vp, 'journeys: no page errors throughout', errors.length === 0, errors.join(' | '));
+
+  /* Journey 6 — transitions: add a second clip, wipe into it */
+  if (mobile) await page.click('#inspClose').catch(() => {});
+  await page.click('[data-tool="media"]');
+  await tap('.bin-item button[data-act="timeline"]');
+  await page.waitForFunction(async () => (await import('/assets/js/state.js')).S.clips.length === 2, null, { timeout: 8000 });
+  if (mobile) await page.click('#inspClose').catch(() => {});
+  await page.click('#laneVideo .blk');
+  await page.waitForSelector('#iTrans', { state: 'visible', timeout: 8000 });
+  await setValue('#iTrans', 'wipeleft');
+  check(vp, 'J6: wipeleft transition stored', await S(async () => (await import('/assets/js/state.js')).S.clips[0].transitionOut === 'wipeleft'));
+  const wipeChk = await S(async () => {
+    const st = await import('/assets/js/state.js');
+    const starts = st.clipStarts();
+    const seek = document.querySelector('#seekBar');
+    seek.value = String(starts[1] + 0.25); // inside the wipe window (the overlap belongs to the incoming clip's start)
+    seek.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 450));
+    const b = document.querySelector('#vidB');
+    return { clipPath: b.style.clipPath, opacity: b.style.opacity };
+  });
+  check(vp, 'J6: preview shows the wipe (back layer clipped with inset)', wipeChk.clipPath.includes('inset'), JSON.stringify(wipeChk));
+  await stageOk('J6 transitions');
+
+  /* Journey 7 — clip essentials: duplicate, mirror, fade */
+  if (mobile) await page.click('#inspClose').catch(() => {});
+  await page.click('#laneVideo .blk');
+  await page.waitForSelector('#iDup', { state: 'attached', timeout: 8000 });
+  await tap('#iDup');
+  check(vp, 'J7: duplicate adds a clip', await S(async () => (await import('/assets/js/state.js')).S.clips.length === 3));
+  // Re-select the FIRST clip explicitly so the inspector's target is
+  // deterministic on both platforms (Duplicate selects the copy, and
+  // a focus-guarded inspector may lag a selection behind).
+  if (mobile) await page.click('#inspClose').catch(() => {});
+  await page.click('#laneVideo .blk');
+  await page.waitForSelector('#iFlipH', { state: 'attached', timeout: 8000 });
+  await tap('#iFlipH');
+  const flipChk = await S(async () => {
+    const st = await import('/assets/js/state.js');
+    await new Promise(r => setTimeout(r, 250));
+    return { state: st.S.clips[0].flipH === true, tf: document.querySelector('#vidA').style.transform };
+  });
+  check(vp, 'J7: mirror stored + stage transform mirrors it', flipChk.state && flipChk.tf.includes('scaleX(-1)'), JSON.stringify(flipChk));
+  await page.evaluate(() => { const el = document.querySelector('#iFadeIn'); el.value = '0.5'; el.dispatchEvent(new Event('change', { bubbles: true })); });
+  check(vp, 'J7: fade-in stored', await S(async () => (await import('/assets/js/state.js')).S.clips[0].fadeIn === 0.5));
+  await stageOk('J7 essentials');
+
+  /* Journey 8 — image overlay: add a logo, it appears on stage */
+  await page.setInputFiles('#filePick', PNG);
+  await page.waitForFunction(async () => (await import('/assets/js/state.js')).S.media.some(m => m.kind === 'image'), null, { timeout: 10000 });
+  if (mobile) await page.click('[data-tool="media"]');
+  await tap('.bin-item[data-id] button[data-act="overlay"]');
+  check(vp, 'J8: overlay added to state', await S(async () => (await import('/assets/js/state.js')).S.overlays.length === 1));
+  const ovChk = await S(async () => {
+    const st = await import('/assets/js/state.js');
+    const seek = document.querySelector('#seekBar');
+    seek.value = String(st.S.overlays[0].start + 0.2); // inside the overlay's own window
+    seek.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 400));
+    const img = document.querySelector('#ovLayer img');
+    if (!img) return { found: false };
+    const r = img.getBoundingClientRect();
+    const sr = document.querySelector('#stage').getBoundingClientRect();
+    return { found: true, inside: r.left >= sr.left - 1 && r.top >= sr.top - 1 && r.right <= sr.right + 1 && r.bottom <= sr.bottom + 1, w: r.width };
+  });
+  check(vp, 'J8: overlay image renders on stage inside the frame', ovChk.found && ovChk.inside && ovChk.w > 10, JSON.stringify(ovChk));
+  await stageOk('J8 overlay');
+
+  /* Journey 9 — undo / redo round-trip (its own edit first, so the
+     step being undone is unambiguous) */
+  if (mobile) await page.click('#inspClose').catch(() => {});
+  await page.click('#laneVideo .blk');
+  await page.waitForSelector('#iDup', { state: 'attached', timeout: 8000 });
+  const before9 = await S(async () => (await import('/assets/js/state.js')).S.clips.length);
+  await tap('#iDup');
+  const dupped = await S(async () => (await import('/assets/js/state.js')).S.clips.length);
+  await tap('#btnUndo');
+  await page.waitForTimeout(150);
+  const afterUndo = await S(async () => (await import('/assets/js/state.js')).S.clips.length);
+  await tap('#btnRedo');
+  await page.waitForTimeout(150);
+  const afterRedo = await S(async () => (await import('/assets/js/state.js')).S.clips.length);
+  check(vp, 'J9: duplicate, undo steps back, redo restores', dupped === before9 + 1 && afterUndo === before9 && afterRedo === before9 + 1,
+    before9 + ' → dup ' + dupped + ' → undo ' + afterUndo + ' → redo ' + afterRedo);
+  await stageOk('J9 undo');
+
+  /* Journey 10 — templates: Shorts starter + slideshow from bin photos */
+  if (mobile) await page.click('#inspClose').catch(() => {});
+  await page.click('[data-tool="media"]');
+  await tap('[data-template="shorts"]');
+  check(vp, 'J10: Shorts starter sets 9:16 + a title text', await S(async () => {
+    const st = await import('/assets/js/state.js');
+    return st.S.exportPreset === 'shorts' && st.S.texts.length >= 1;
+  }));
+  const clipsBeforeShow = await S(async () => (await import('/assets/js/state.js')).S.clips.length);
+  await tap('[data-template="slideshow"]');
+  const clipsAfterShow = await S(async () => (await import('/assets/js/state.js')).S.clips.length);
+  check(vp, 'J10: slideshow template adds the bin photo as a clip', clipsAfterShow === clipsBeforeShow + 1,
+    clipsBeforeShow + ' → ' + clipsAfterShow);
+  await stageOk('J10 templates');
+  check(vp, 'journeys (extended): no page errors throughout', errors.length === 0, errors.join(' | '));
   await ctx.close();
 }
 

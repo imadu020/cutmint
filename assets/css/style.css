@@ -262,7 +262,7 @@ input[type="range"]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;b
 }
 
 /* ============ APP SHELL (CapCut-class fixed workspace) ============ */
-:root{ --tl-dock-h:268px; }
+:root{ --tl-dock-h:296px; }
 html{scroll-padding-top:0}
 body{overflow-x:hidden}
 .app-shell{height:100vh;height:100dvh;overflow:hidden;background:var(--bg);display:grid;
@@ -311,8 +311,8 @@ body{overflow-x:hidden}
 .tl-sel-label{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tl-spacer{flex:1}
 .tl-toolbar .tl-hint{margin:0;white-space:nowrap}
-.app-shell .timeline-root{flex:1;border:none;border-radius:0;min-height:0}
-.app-shell .tl-scroll{overflow-y:hidden}
+.app-shell .timeline-root{flex:1;border:none;border-radius:0;min-height:0;display:flex;flex-direction:column}
+.app-shell .tl-scroll{flex:1;min-height:0;overflow-y:auto}
 .app-shell .status-bar{grid-area:status;position:static;height:28px;min-height:28px;padding:4px 14px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:auto}
 .app-shell .status-bar:empty{display:block}
 .app-shell.insp-closed{grid-template-columns:64px 288px minmax(0,1fr) 0}
@@ -395,3 +395,16 @@ body{overflow-x:hidden}
    so file names keep a readable width instead of collapsing */
 .tool-panel .bin-item{flex-wrap:wrap}
 .tool-panel .bin-actions{width:100%;justify-content:flex-start}
+
+/* ---------- Enhance pass (9 Dec): overlays, curve editor, templates ---------- */
+#imgB{z-index:1}
+#ovLayer{position:absolute;inset:0;z-index:4;pointer-events:none}
+#ovLayer img{position:absolute;height:auto;right:auto;bottom:auto;pointer-events:auto;cursor:grab;touch-action:none}
+#ovLayer img.sel{outline:2px solid var(--mint);outline-offset:1px}
+.stage-empty-btns{display:flex;gap:8px;margin-top:12px;justify-content:center;flex-wrap:wrap}
+.curve-box{margin:6px 0 10px}
+.curve-box canvas{width:100%;height:96px;background:#0e1512;border:1px solid var(--line);border-radius:8px;touch-action:none;cursor:crosshair}
+.curve-box .hint{margin-top:4px}
+.insp-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.insp-actions .btn{flex:1 1 auto}
+.blk.overlay{background:#e3f2fd;border-color:#90caf9}

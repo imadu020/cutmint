@@ -20,7 +20,10 @@ export const S = {
                     //  adj?{brightness,contrast,saturation,hue,exposure,temperature,tint,blur,sharpen},
                     //  speedCurve?:null|'montage'|'hero'|'bullet'|'jumpcut'|'flashin'|'flashout'|'custom',
                     //  curvePoints?:[{t,speed}], focusX?:0..1, focusY?:0..1, zoom?:1..2}
-  audioClips: [],   // {id,mediaId,in,out,start,span,loop,volume}
+  audioClips: [],   // {id,mediaId,in,out,start,span,loop,volume,fadeIn?,fadeOut?}
+  overlays: [],     // {id,mediaId,start,end,x,y,scale,opacity} — image overlays (logo/sticker/PIP still);
+                    // x/y are 0..1 of the FREE space (frame minus overlay size), scale is the
+                    // overlay width as a fraction of the frame width
   captions: [],     // {id,start,end,text}
   texts: [],        // {id,start,end,text,pos,size,color, anim?:{type:'none'|'fade'|'slide-up'|'slide-down'|'zoom-in',dur}}
   capStyle: { size: 34, color: '#FFFFFF', bg: true, position: 'bottom', bold: true, preset: 'classic', highlight: false, highlightColor: '#A78BFA', karaokePreset: null },
@@ -40,6 +43,7 @@ export function onChange(fn) { listeners.add(fn); return () => listeners.delete(
 let saveTimer = null;
 export function changed() {
   for (const fn of listeners) fn();
+  historyChanged();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(save, 400);
 }
@@ -60,7 +64,21 @@ export function normalizeClip(c) {
   if (c.focusX !== undefined) c.focusX = clamp(+c.focusX || 0, 0, 1);
   if (c.focusY !== undefined) c.focusY = clamp(+c.focusY || 0, 0, 1);
   if (c.zoom !== undefined) c.zoom = clamp(+c.zoom || 1, 1, 2);
+  if (c.fadeIn !== undefined) c.fadeIn = clamp(+c.fadeIn || 0, 0, 10) || undefined;
+  if (c.fadeOut !== undefined) c.fadeOut = clamp(+c.fadeOut || 0, 0, 10) || undefined;
+  if (c.flipH !== undefined) c.flipH = !!c.flipH || undefined;
+  if (c.flipV !== undefined) c.flipV = !!c.flipV || undefined;
+  if (c.reverse) { c.reverse = true; c.speedCurve = null; } // reverse and curves never combine
   return c;
+}
+export function normalizeOverlay(o) {
+  if (!o || typeof o !== 'object') return o;
+  o.start = Math.max(0, +o.start || 0);
+  o.end = Math.max(o.start + 0.3, +o.end || o.start + 5);
+  o.x = clamp(+o.x || 0, 0, 1); o.y = clamp(+o.y || 0, 0, 1);
+  o.scale = clamp(+o.scale || 0.25, 0.05, 1);
+  o.opacity = clamp(o.opacity === undefined ? 1 : +o.opacity, 0.05, 1);
+  return o;
 }
 const TEXT_ANIMS = ['none', 'fade', 'slide-up', 'slide-down', 'zoom-in'];
 /* Keep a cue's word layer only when it is well-formed
@@ -85,15 +103,14 @@ export function normalizeText(t) {
   }
   return t;
 }
-/* TRUE when a clip's speed curve will change the export but the
-   preview cannot show it: preview plays each clip at a single
-   playbackRate, so a curve is EXPORT-ONLY. The shell must badge
-   this ("Curve applies on export") — never fake a preview.
-   (Curves are duration-normalised in ffargs.expandSpeedCurve, so
-   timeline lengths/timings the preview shows stay truthful.) */
-export function clipCurveExportOnly(clip) {
-  return !!(clip && clip.speedCurve && clip.speedCurve !== 'none');
-}
+/* Speed curves ARE previewable since the curve-preview build:
+   preview.js maps timeline time to source time through
+   ffargs.curveSourceAt (the same slice table the export renders
+   from) and drives the element's playbackRate with curveRateAt.
+   There is no longer an export-only badge for curves. Reverse is
+   the remaining preview-limited feature: the preview shows the
+   correct frames by seeking (it cannot play an element backwards),
+   and the inspector says so plainly. */
 export { isNeutralAdj };
 export function clipLen(c) { return Math.max(0, (c.out - c.in) / (c.speed || 1)); }
 export function audioSpan(a) { return a.span || (a.out - a.in); }
@@ -155,6 +172,7 @@ export function snapshot() {
   return {
     media: S.media.map(({ analysis, ...m }) => m),
     clips: S.clips, audioClips: S.audioClips, captions: S.captions, texts: S.texts,
+    overlays: S.overlays,
     capStyle: S.capStyle, duckMusic: S.duckMusic, name: S.name,
     beat: S.beat, exportPreset: S.exportPreset,
     canvasBg: S.canvasBg, canvasColor: S.canvasColor
@@ -163,6 +181,7 @@ export function snapshot() {
 function applyData(d) {
   S.media = (d.media || []).map(m => ({ ...m, missing: !m.builtin && !files.has(m.id) }));
   S.clips = (d.clips || []).map(normalizeClip); S.audioClips = d.audioClips || [];
+  S.overlays = (d.overlays || []).map(normalizeOverlay);
   S.captions = (d.captions || []).map(normalizeCaption); S.texts = (d.texts || []).map(normalizeText);
   S.canvasBg = ['black', 'blur', 'color'].includes(d.canvasBg) ? d.canvasBg : 'black';
   S.canvasColor = /^#[0-9a-f]{6}$/i.test(d.canvasColor || '') ? d.canvasColor : '#000000';
@@ -208,6 +227,7 @@ export function openProject(id) {
   st.activeId = p.id;
   applyData(p.data);
   persistStore();
+  historyReset();
   changed();
   return true;
 }
@@ -227,6 +247,7 @@ export function deleteSavedProject(id) {
       S.projectId = uid('p');
       applyData({});
     }
+    historyReset();
   }
   changed();
   return true;
@@ -261,6 +282,80 @@ export function resetProject() {
   // The previous edit stays in My Projects (it auto-saved as you worked);
   // this just starts a fresh, empty project alongside it.
   S.projectId = uid('p');
-  Object.assign(S, { media: [], clips: [], audioClips: [], captions: [], texts: [], selected: null, playhead: 0, name: 'Untitled project', canvasBg: 'black', canvasColor: '#000000' });
+  Object.assign(S, { media: [], clips: [], audioClips: [], captions: [], texts: [], overlays: [], selected: null, playhead: 0, name: 'Untitled project', canvasBg: 'black', canvasColor: '#000000' });
+  historyReset();
   changed();
+}
+
+/* ---------- undo / redo ----------
+   Burst-granularity history over the serialisable edit state: a
+   burst of changes (a slider drag, a typing run) inside a ~600 ms
+   then the PRE-burst snapshot becomes one undo step. Media file
+   handles are not part of history (they live in the files Map);
+   snapshots reference media by id and applyData re-derives the
+   missing flags, so undo across a re-link stays truthful. */
+let undoStack = [], redoStack = [], lastCommitted = null, applyingHistory = false, burstTimer = null;
+const HISTORY_CAP = 60;
+export function historyInit() {
+  undoStack = []; redoStack = [];
+  lastCommitted = JSON.stringify(snapshot());
+}
+export function historyReset() {
+  undoStack = []; redoStack = []; lastCommitted = null;
+  clearTimeout(burstTimer); burstTimer = null;
+}
+function historyChanged() {
+  if (applyingHistory) return;
+  if (lastCommitted === null) { lastCommitted = JSON.stringify(snapshot()); return; }
+  /* One timer per burst, NOT reset by further changes: a burst can
+     span at most ~600 ms of wall time, so a run of rapid discrete
+     actions (duplicate, add, delete…) can never merge into a single
+     giant undo step, while a slider drag still lands as one step. */
+  if (burstTimer) return;
+  burstTimer = setTimeout(() => {
+    burstTimer = null;
+    const now = JSON.stringify(snapshot());
+    if (now !== lastCommitted) {
+      undoStack.push(lastCommitted);
+      if (undoStack.length > HISTORY_CAP) undoStack.shift();
+      redoStack = [];
+      lastCommitted = now;
+    }
+  }, 600);
+}
+function historyFlush() {
+  clearTimeout(burstTimer); burstTimer = null;
+  const now = JSON.stringify(snapshot());
+  if (lastCommitted !== null && now !== lastCommitted) {
+    undoStack.push(lastCommitted);
+    if (undoStack.length > HISTORY_CAP) undoStack.shift();
+    redoStack = [];
+    lastCommitted = now;
+  }
+}
+export function canUndo() { return undoStack.length > 0; }
+export function canRedo() { return redoStack.length > 0; }
+export function undo() {
+  historyFlush();
+  if (!undoStack.length) return false;
+  redoStack.push(JSON.stringify(snapshot()));
+  const prev = undoStack.pop();
+  applyingHistory = true;
+  try { applyData(JSON.parse(prev)); } finally { applyingHistory = false; }
+  S.selected = null; S.playhead = 0;
+  lastCommitted = JSON.stringify(snapshot()); // post-normalisation truth
+  changed();
+  return true;
+}
+export function redo() {
+  if (!redoStack.length) return false;
+  clearTimeout(burstTimer); burstTimer = null;
+  undoStack.push(JSON.stringify(snapshot()));
+  const next = redoStack.pop();
+  applyingHistory = true;
+  try { applyData(JSON.parse(next)); } finally { applyingHistory = false; }
+  S.selected = null; S.playhead = 0;
+  lastCommitted = JSON.stringify(snapshot());
+  changed();
+  return true;
 }

@@ -54,6 +54,7 @@ function probe(file, kind, url) {
 export async function addFiles(fileList, status) {
   const list = [...fileList];
   let added = 0, probeFailed = 0;
+  let firstVideo = null;
   for (const file of list) {
     if (S.media.length >= MAX_FILES) { status(`Bin is full (${MAX_FILES} files max).`); break; }
     const kind = kindOf(file);
@@ -72,9 +73,19 @@ export async function addFiles(fileList, status) {
     if (meta.failed) probeFailed++;
     files.set(id, { file, url });
     S.media.push({ id, name: file.name, kind, dur: meta.dur, w: meta.w, h: meta.h, size: file.size, builtin: false, missing: false, hasAudio: kind !== 'image', probeFailed: !!meta.failed });
+    if (kind === 'video' && !firstVideo) firstVideo = meta;
     added++;
   }
-  if (added) status(added + ' file' + (added > 1 ? 's' : '') + ' added. Nothing was uploaded — files stay on your device.' +
+  // Ease: a first project that starts with a PORTRAIT video is a
+  // Short in the making — pre-set the Shorts shape instead of letting
+  // the first export come out letterboxed 16:9. Only when the user
+  // has not chosen a shape themselves (preset still at the default).
+  let shapeNote = '';
+  if (firstVideo && firstVideo.h > firstVideo.w && !S.clips.length && S.exportPreset === 'p720') {
+    S.exportPreset = 'shorts';
+    shapeNote = ' Your video is portrait, so the shape is set to Shorts 9:16 — change it any time in Canvas.';
+  }
+  if (added) status(added + ' file' + (added > 1 ? 's' : '') + ' added. Nothing was uploaded — files stay on your device.' + shapeNote +
     (probeFailed ? ' ⚠ ' + probeFailed + ' file' + (probeFailed > 1 ? 's' : '') + ' couldn\'t be read — they may be corrupt (marked ⚠ in the bin).' : ''));
   changed();
   return added;
@@ -98,6 +109,7 @@ export function removeMedia(id) {
   S.media = S.media.filter(m => m.id !== id);
   S.clips = S.clips.filter(c => c.mediaId !== id);
   S.audioClips = S.audioClips.filter(a => a.mediaId !== id);
+  S.overlays = (S.overlays || []).filter(o => o.mediaId !== id);
   if (S.selected && S.selected.id === id) S.selected = null;
   changed();
 }
@@ -115,6 +127,7 @@ export function renderBin(root, status) {
         <span>${m.kind}${m.dur ? ' · ' + fmtClock(m.dur) : ''}${m.size ? ' · ' + (m.size / 1048576).toFixed(1) + ' MB' : ''}${m.builtin ? ' · built-in' : ''}${m.missing ? ' · <em>re-link needed</em>' : ''}${m.probeFailed ? ' · <em>⚠ couldn\'t read this file — it may be corrupt</em>' : ''}</span></div>
       <div class="bin-actions">
         ${m.kind !== 'audio' ? `<button data-act="timeline" title="Add to timeline">+ Timeline</button>` : ''}
+        ${m.kind === 'image' ? `<button data-act="overlay" title="Place this image over the video (logo, sticker, picture-in-picture still)">+ Overlay</button>` : ''}
         ${m.kind === 'audio' ? `<button data-act="music" title="Add as music">+ Music</button>` : ''}
         ${m.missing ? `<button data-act="relink">Re-link</button>` : ''}
         <button data-act="up" title="Move up">↑</button>
@@ -135,6 +148,13 @@ export function renderBin(root, status) {
         changed();
       } else if (act === 'music') {
         S.audioClips.push({ id: uid('a'), mediaId: id, in: 0, out: m.dur || 90, start: 0, span: m.dur || 90, loop: false, volume: 0.8 });
+        changed();
+      } else if (act === 'overlay') {
+        const t = Math.round((S.playhead || 0) * 10) / 10;
+        const ov = { id: uid('o'), mediaId: id, start: t, end: t + 5, x: 0.72, y: 0.06, scale: 0.25, opacity: 1 };
+        S.overlays.push(ov);
+        S.selected = { type: 'overlay', id: ov.id };
+        status('Overlay added at ' + t.toFixed(1) + 's — drag it on the stage to place it, resize it in the inspector.');
         changed();
       } else if (act === 'remove') removeMedia(id);
       else if (act === 'relink') {

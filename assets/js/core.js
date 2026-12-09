@@ -279,14 +279,38 @@ export function keepRanges(duration, silences, padding = 0.15, minSeg = 0.4) {
 }
 
 /* ---------- Transitions ----------
-   A clip may carry transitionOut: 'none' | 'fade' (crossfade) | 'black'
-   (dip to black) and transitionDur (seconds). BOTH overlap the two clips
-   in the export: joinArgs renders 'black' as an overlapping fadeblack
-   xfade, exactly like 'fade' — so both shorten total runtime by the
-   transition duration, and the timeline maths here must match. */
+   A clip may carry transitionOut (an id from TRANSITIONS below) and
+   transitionDur (seconds). EVERY non-'none' transition overlaps the
+   two clips in the export: joinArgs renders each as an xfade, so all
+   of them shorten total runtime by the transition duration, and the
+   timeline maths here must match. 'black'/'white' are the dips
+   (fadeblack/fadewhite); the rest are true blends/moves. */
+export const TRANSITIONS = Object.freeze([
+  { id: 'fade',       label: 'Crossfade',      xfade: 'fade' },
+  { id: 'dissolve',   label: 'Dissolve',       xfade: 'dissolve' },
+  { id: 'black',      label: 'Dip to black',   xfade: 'fadeblack' },
+  { id: 'white',      label: 'Dip to white',   xfade: 'fadewhite' },
+  { id: 'wipeleft',   label: 'Wipe left',      xfade: 'wipeleft' },
+  { id: 'wiperight',  label: 'Wipe right',     xfade: 'wiperight' },
+  { id: 'wipeup',     label: 'Wipe up',        xfade: 'wipeup' },
+  { id: 'wipedown',   label: 'Wipe down',      xfade: 'wipedown' },
+  { id: 'slideleft',  label: 'Slide left',     xfade: 'slideleft' },
+  { id: 'slideright', label: 'Slide right',    xfade: 'slideright' },
+  { id: 'slideup',    label: 'Slide up',       xfade: 'slideup' },
+  { id: 'slidedown',  label: 'Slide down',     xfade: 'slidedown' },
+  { id: 'circleopen', label: 'Circle open',    xfade: 'circleopen' },
+  { id: 'circleclose', label: 'Circle close',  xfade: 'circleclose' },
+  { id: 'radial',     label: 'Radial',         xfade: 'radial' },
+  { id: 'pixelize',   label: 'Pixelize',       xfade: 'pixelize' }
+]);
+export const TRANSITION_IDS = Object.freeze(['none', ...TRANSITIONS.map(t => t.id)]);
+export function transitionXfade(id) {
+  const t = TRANSITIONS.find(x => x.id === id);
+  return t ? t.xfade : null;
+}
 export function transitionOverlap(clips, i) {
   const c = clips[i];
-  if (!c || (c.transitionOut !== 'fade' && c.transitionOut !== 'black') || i >= clips.length - 1) return 0;
+  if (!c || !c.transitionOut || c.transitionOut === 'none' || i >= clips.length - 1) return 0;
   const a = (c.out - c.in) / (c.speed || 1), b = (clips[i + 1].out - clips[i + 1].in) / (clips[i + 1].speed || 1);
   return Math.min(c.transitionDur || 0.5, a / 2, b / 2);
 }

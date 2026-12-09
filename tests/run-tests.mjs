@@ -196,5 +196,13 @@ await waveBTests(test, near);
 const { default: wordcapsTests } = await import('./wordcaps-tests.mjs');
 wordcapsTests(test, near);
 
+/* --- Enhance pass (transitions / curve preview / overlays / fades) --- */
+const { default: enhanceTests } = await import('./enhance-tests.mjs');
+enhanceTests(test, near);
+
+/* --- State (undo/redo history / overlays) — awaited (timer burst) --- */
+const { default: stateTests } = await import('./state-tests.mjs');
+await stateTests(test, near);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -1,15 +1,21 @@
 /* CutMint FFmpeg argument builders — pure functions (no DOM, no wasm).
    The browser export feeds these exact argument arrays to FFmpeg.wasm;
    the Node/CLI proof runs the same arrays through system ffmpeg. */
-import { clamp } from './core.js';
+import { clamp, transitionXfade } from './core.js';
 import { adjToFfmpeg, isNeutralAdj } from './filters.js';
 
 export const PRESETS = {
-  p720:  { w: 1280, h: 720,  label: 'HD 720p — 16:9' },
-  p1080: { w: 1920, h: 1080, label: 'Full HD 1080p — 16:9' },
-  square:{ w: 1080, h: 1080, label: 'Square 1:1 (1080×1080)' },
-  shorts:{ w: 1080, h: 1920, label: 'Shorts 9:16 (1080×1920)' }
+  p720:  { w: 1280, h: 720,  label: 'HD 720p — 16:9', fit: 'pad' },
+  p1080: { w: 1920, h: 1080, label: 'Full HD 1080p — 16:9', fit: 'pad' },
+  square:{ w: 1080, h: 1080, label: 'Square 1:1 (1080×1080)', fit: 'crop' },
+  shorts:{ w: 1080, h: 1920, label: 'Shorts 9:16 (1080×1920)', fit: 'crop' },
+  p45:   { w: 1080, h: 1350, label: 'Portrait 4:5 (1080×1350)', fit: 'crop' },
+  p34:   { w: 1080, h: 1440, label: 'Portrait 3:4 (1080×1440)', fit: 'crop' }
 };
+export function presetFit(preset) {
+  const p = PRESETS[preset] || PRESETS.p720;
+  return p.fit || 'pad';
+}
 
 /* Output dimensions for a preset — the render plan the export follows. */
 export function presetDims(preset) {
@@ -30,7 +36,7 @@ export function safeZoneRects(preset) {
   if (preset === 'shorts') {
     rects.push({ id: 'ui-bottom', label: 'Platform UI — keep text above', x: 0, y: 0.78, w: 1, h: 0.22 });
   }
-  if (preset === 'square') {
+  if (preset === 'square' || preset === 'p45') {
     rects.push({ id: 'ui-bottom', label: 'Platform UI — keep text above', x: 0, y: 0.86, w: 1, h: 0.14 });
   }
   return rects;
@@ -106,7 +112,7 @@ function hexColor(c, fallback = 'black') {
        actually letterboxes (blur/color are skipped when it doesn't). */
 export function fitFilter(preset, opts = {}) {
   const { w, h } = PRESETS[preset];
-  if (preset === 'shorts' || preset === 'square') {
+  if (presetFit(preset) === 'crop') {
     const fx = clamp(Number.isFinite(+opts.focusX) ? +opts.focusX : 0.5, 0, 1);
     const fy = clamp(Number.isFinite(+opts.focusY) ? +opts.focusY : 0.5, 0, 1);
     const z = clamp(Number.isFinite(+opts.zoom) ? +opts.zoom : 1, 1, 2);
@@ -156,10 +162,8 @@ function atempoChain(speed) {
    frame quantisation): scaling every r by k divides the duration by
    k, so k = rawDuration / targetDuration. Timeline maths therefore
    never changes when a curve is applied — clipLen() stays truthful.
-   Preview CANNOT mirror this truthfully (the dual-player preview
-   plays one clip at one playbackRate), so state.js exposes
-   clipCurveExportOnly(clip) for the UI to badge "curve applies on
-   export". Do not fake a preview. */
+   The preview mirrors the curve exactly via curveSourceAt /
+   curveRateAt below (same slice table, same normaliser). */
 export const CURVE_SLICES = 10;
 export const CURVE_PROFILES = Object.freeze({
   montage:  [0.7, 1.4, 2.0, 1.4, 0.7, 0.7, 1.4, 2.0, 1.4, 0.7],
@@ -240,6 +244,68 @@ export function expandedDuration(clip) {
   return expandSpeedCurve(clip).reduce((a, s) => a + (s.out - s.in) / (s.speed || 1), 0);
 }
 
+/* ---------- Curve mapping for the PREVIEW ----------
+   The preview plays ONE video element per layer, so it cannot play
+   the expansion's sub-clips — but it does not need to: the mapping
+   from timeline-local time to source time is a pure function of the
+   same slice table expandSpeedCurve renders from. curveSourceAt
+   walks the identical CURVE_SLICES grid with the identical
+   normaliser, so the frame the preview shows at local time τ is the
+   frame the export puts at τ (up to the export's own frame
+   quantisation). curveRateAt is the slice's effective speed — the
+   preview sets it as the element's playbackRate so playback is
+   smooth between the mapping's seek corrections. This pair is what
+   retired the "curve applies on export" badge: curves now preview
+   truthfully. */
+export function curveNormaliser(clip) {
+  const subs = expandSpeedCurve(clip);
+  if (subs.length === 1 && subs[0] === clip) return 1;
+  const base = clip.speed || 1;
+  const srcDur = clip.out - clip.in;
+  if (!(srcDur > 0)) return 1;
+  let rawDur = 0;
+  for (let i = 0; i < CURVE_SLICES; i++) rawDur += (srcDur / CURVE_SLICES) / (base * curveFactorAt(clip, (i + 0.5) / CURVE_SLICES));
+  return rawDur / (srcDur / base);
+}
+function curveSlices(clip) {
+  // [{srcLen, eff, outLen}] over the expansion grid, in order.
+  const base = clip.speed || 1;
+  const srcDur = clip.out - clip.in;
+  const k = curveNormaliser(clip);
+  const out = [];
+  for (let i = 0; i < CURVE_SLICES; i++) {
+    const eff = base * curveFactorAt(clip, (i + 0.5) / CURVE_SLICES) * k;
+    out.push({ srcLen: srcDur / CURVE_SLICES, eff, outLen: (srcDur / CURVE_SLICES) / eff });
+  }
+  return out;
+}
+/* Source offset (seconds into the clip's source span) shown at
+   timeline-local time `local` (seconds into the clip's output span).
+   No curve → local * speed (the historical linear map). */
+export function curveSourceAt(clip, local) {
+  const base = clip.speed || 1;
+  if (!clip || !clip.speedCurve || clip.speedCurve === 'none') return local * base;
+  const slices = curveSlices(clip);
+  let acc = 0, src = 0;
+  for (const s of slices) {
+    if (local < acc + s.outLen) return src + (local - acc) * s.eff;
+    acc += s.outLen; src += s.srcLen;
+  }
+  return src;
+}
+/* Effective playback rate at timeline-local time `local`. */
+export function curveRateAt(clip, local) {
+  const base = clip.speed || 1;
+  if (!clip || !clip.speedCurve || clip.speedCurve === 'none') return base;
+  const slices = curveSlices(clip);
+  let acc = 0;
+  for (const s of slices) {
+    if (local < acc + s.outLen) return s.eff;
+    acc += s.outLen;
+  }
+  return slices.length ? slices[slices.length - 1].eff : base;
+}
+
 /* Args to render ONE timeline clip into a uniform segment file.
    clip: {in,out,volume,muted,speed, adj?, focusX?, focusY?, zoom?,
           speedCurve? (already expanded by export — see above)};
@@ -249,23 +315,36 @@ export function expandedDuration(clip) {
    to the pre-upgrade builder (regression-tested). */
 export function segmentArgs(clip, media, srcName, outName, preset, opts = {}) {
   const vf = [];
+  const outLen = (clip.out - clip.in) / (clip.speed || 1);
+  if (clip.reverse && media.kind !== 'image') vf.push('reverse');
   if (clip.speed && clip.speed !== 1) vf.push(`setpts=PTS/${clip.speed}`);
   if (!isNeutralAdj(clip.adj)) vf.push(adjToFfmpeg(clip.adj));
+  if (clip.flipH) vf.push('hflip');
+  if (clip.flipV) vf.push('vflip');
   vf.push(fitFilter(preset, {
     canvasBg: opts.canvasBg, canvasColor: opts.canvasColor,
     focusX: clip.focusX, focusY: clip.focusY, zoom: clip.zoom,
     srcW: media && media.w, srcH: media && media.h
   }));
+  // Clip fades run on the segment's OUTPUT timeline (after speed/fit):
+  // video fade to/from black, audio afade with the same windows.
+  const fadeIn = Math.min(Math.max(0, +clip.fadeIn || 0), outLen / 2);
+  const fadeOut = Math.min(Math.max(0, +clip.fadeOut || 0), outLen / 2);
+  if (fadeIn > 0) vf.push(`fade=t=in:st=0:d=${fadeIn.toFixed(3)}`);
+  if (fadeOut > 0) vf.push(`fade=t=out:st=${(outLen - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(3)}`);
   if (media.kind === 'image' || media.hasAudio === false) {
     return segmentArgsSilent(clip, media, srcName, outName, preset, vf);
   }
   const args = ['-ss', String(clip.in), '-to', String(clip.out), '-i', srcName];
   args.push('-vf', vf.join(','));
   const af = [];
+  if (clip.reverse) af.push('areverse');
   if (clip.speed && clip.speed !== 1) af.push(atempoChain(clip.speed));
   af.push('aresample=48000', 'aformat=channel_layouts=stereo');
   if (clip.muted) af.push('volume=0');
   else if (clip.volume !== undefined && clip.volume !== 1) af.push('volume=' + clamp(clip.volume, 0, 2));
+  if (fadeIn > 0) af.push(`afade=t=in:st=0:d=${fadeIn.toFixed(3)}`);
+  if (fadeOut > 0) af.push(`afade=t=out:st=${(outLen - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(3)}`);
   args.push('-af', af.join(','));
   args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-b:a', '160k',
             '-video_track_timescale', '90000', '-shortest', outName);
@@ -305,7 +384,7 @@ export function joinArgs(segments, outName, listName) {
     const vOut = `[v${i}]`, aOut = `[a${i}]`;
     if (isT && d > 0.05) {
       const offset = Math.max(0, acc - d);
-      const xf = prev.transitionOut === 'black' ? 'fadeblack' : 'fade';
+      const xf = transitionXfade(prev.transitionOut) || 'fade';
       fc.push(`${vLabel}[${i}:v]xfade=transition=${xf}:duration=${d.toFixed(3)}:offset=${offset.toFixed(3)}${vOut}`);
       fc.push(`${aLabel}[${i}:a]acrossfade=d=${d.toFixed(3)}${aOut}`);
       acc = acc - d + segments[i].len;
@@ -327,9 +406,9 @@ export function joinArgs(segments, outName, listName) {
              captionPngs: [{name,start,end}] , textPngs: [{name,start,end}] }
    Everything is optional; returns args array or null when nothing to do. */
 export function finalPassArgs(inp, outName, totalDur) {
-  const { base, music, assName, captionPngs = [], textPngs = [], duck = true, musicVolume = 1 } = inp;
+  const { base, music, assName, captionPngs = [], textPngs = [], duck = true, musicVolume = 1, overlays = [], normalize = false } = inp;
   const pngs = [...captionPngs, ...textPngs];
-  if (!music?.length && !assName && !pngs.length) return null;
+  if (!music?.length && !assName && !pngs.length && !overlays.length && !normalize) return null;
   const args = ['-i', base];
   const fc = [];
   let vLabel = '[0:v]', aLabel = '[0:a]';
@@ -351,6 +430,12 @@ export function finalPassArgs(inp, outName, totalDur) {
       const parts = [`atrim=${m.in}:${(m.in + span).toFixed(3)}`, 'asetpts=PTS-STARTPTS', 'aresample=48000', 'aformat=channel_layouts=stereo'];
       if (m.volume !== undefined && m.volume !== 1) parts.push('volume=' + clamp(m.volume * musicVolume, 0, 2));
       else if (musicVolume !== 1) parts.push('volume=' + musicVolume);
+      // Per-clip fades, on the clip's own (trimmed) timeline — before
+      // the delay/pad that positions it on the project timeline.
+      const mfi = Math.min(Math.max(0, +m.fadeIn || 0), span / 2);
+      const mfo = Math.min(Math.max(0, +m.fadeOut || 0), span / 2);
+      if (mfi > 0) parts.push(`afade=t=in:st=0:d=${mfi.toFixed(3)}`);
+      if (mfo > 0) parts.push(`afade=t=out:st=${(span - mfo).toFixed(3)}:d=${mfo.toFixed(3)}`);
       if (m.start > 0) parts.push(`adelay=${Math.round(m.start * 1000)}:all=1`);
       parts.push(`apad=whole_dur=${totalDur.toFixed(3)}`, `atrim=0:${totalDur.toFixed(3)}`);
       fc.push(`[${idx}:a]${parts.join(',')}[mus${i}]`);
@@ -366,6 +451,29 @@ export function finalPassArgs(inp, outName, totalDur) {
       fc.push(`${aLabel}[musbed]amix=inputs=2:duration=first:normalize=0[aout]`);
     }
     aLabel = '[aout]';
+    aFiltered = true;
+  }
+  // Image overlays (logos / stickers / PIP stills) — chained BEFORE
+  // the caption/text PNGs so words always sit on top of pictures.
+  // Entry: { name, w (target width px), x, y (top-left px on the
+  // output frame), opacity 0..1, start, end }. Geometry is computed
+  // by the caller (export.js) from the overlay's fractional state.
+  overlays.forEach((o, i) => {
+    const idx = inputCount++;
+    args.push('-i', o.name);
+    const parts = [`scale=${Math.max(2, Math.round(o.w))}:-1`, 'format=rgba'];
+    if (o.opacity !== undefined && o.opacity < 1) parts.push(`colorchannelmixer=aa=${clamp(o.opacity, 0, 1)}`);
+    fc.push(`[${idx}:v]${parts.join(',')}[ovl${i}]`);
+    const enable = `enable='between(t,${(+o.start).toFixed(3)},${(+o.end).toFixed(3)})'`;
+    fc.push(`${vLabel}[ovl${i}]overlay=${Math.round(o.x)}:${Math.round(o.y)}:${enable}[ovout${i}]`);
+    vLabel = `[ovout${i}]`;
+    vFiltered = true;
+  });
+  // Loudness normalisation (single-pass loudnorm to the Shorts /
+  // streaming target) — runs on the final mixed audio, after ducking.
+  if (normalize) {
+    fc.push(`${aLabel}loudnorm=I=-14:TP=-1.5:LRA=11[anorm]`);
+    aLabel = '[anorm]';
     aFiltered = true;
   }
   // Text + caption PNG overlays. An entry may carry
@@ -427,4 +535,12 @@ export function finalPassArgs(inp, outName, totalDur) {
 /* Extract-audio args for analysis: mono 16 kHz WAV, capped for speed. */
 export function extractAudioArgs(srcName, outName, capSec = 3600) {
   return ['-i', srcName, '-vn', '-ac', '1', '-ar', '16000', '-t', String(capSec), outName];
+}
+
+/* Extract a clip's audio as a music-track file (the user-facing
+   "Extract audio" action): the clip's source span, full quality
+   stereo AAC in an .m4a container. */
+export function extractClipAudioArgs(srcName, outName, clip) {
+  return ['-ss', String(clip.in), '-to', String(clip.out), '-i', srcName,
+          '-vn', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2', outName];
 }

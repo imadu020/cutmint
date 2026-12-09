@@ -29,10 +29,18 @@
      3x3 unsharp convolution with k=sharpen/100; unsharp=5:5:a is the
      closest stock-filter equivalent).
    - CSS preview: brightness/contrast/saturate/hue-rotate/blur map 1:1
-     (PhotoMint's buildFilterString). temperature/tint have NO CSS
-     filter equivalent and sharpen has none either — adjToCss omits
-     them; the shell may add PhotoMint's overlay-wash for temp/tint,
-     but must disclose it as approximate. Sharpen is export-only. */
+     (PhotoMint's buildFilterString). temperature/tint/sharpen have no
+     CSS *function* equivalent, so adjToCss omits them — but the
+     preview ALSO applies an SVG filter (adjSvgParts below):
+     feColorMatrix with the EXACT tempTintGains diagonal (identical
+     maths to the export colorchannelmixer — not an approximation),
+     and feConvolveMatrix with PhotoMint's own 3×3 unsharp kernel
+     (k = sharpen/100 — the same kernel PhotoMint bakes with; the
+     export's unsharp=5:5 is the closest stock-filter equivalent, so
+     preview and export are siblings, not strangers). Where SVG
+     filters are unsupported the url() is dropped by the browser and
+     the preview simply lacks those two components — the export is
+     always the ground truth. */
 import { clamp } from './core.js';
 
 export const ADJ_DEFAULTS = Object.freeze({
@@ -120,6 +128,34 @@ export function adjToCss(adj) {
   if (a.hue !== 0) parts.push(`hue-rotate(${f3(a.hue)}deg)`);
   if (a.blur > 0) parts.push(`blur(${f3(a.blur)}px)`);
   return parts.length ? parts.join(' ') : 'none';
+}
+
+/* SVG preview filter parts for the components CSS functions cannot
+   express. Returns null when neither component is active; otherwise
+   { matrix, kernel } — feColorMatrix `values` (row-major 4×5) and
+   feConvolveMatrix `kernelMatrix` (3×3), ready to stamp onto the
+   stage's hidden SVG filter elements (preview.js owns the elements).
+   - matrix: diagonal channel gains from tempTintGains — EXACTLY the
+     gains adjToFfmpeg feeds colorchannelmixer, so preview == export.
+   - kernel: PhotoMint's 3×3 unsharp convolution, k = sharpen/100:
+     centre 1+4k, edges −k. Identity kernel when sharpen is 0. */
+export function adjSvgParts(adj) {
+  if (!adj || typeof adj !== 'object') return null;
+  const a = sanitizeAdj(adj);
+  const hasTT = a.temperature !== 0 || a.tint !== 0;
+  const hasSharp = a.sharpen > 0;
+  if (!hasTT && !hasSharp) return null;
+  const g = hasTT ? tempTintGains(a.temperature, a.tint) : { r: 1, g: 1, b: 1 };
+  const matrix = [
+    g.r, 0, 0, 0, 0,
+    0, g.g, 0, 0, 0,
+    0, 0, g.b, 0, 0,
+    0, 0, 0, 1, 0
+  ].map(v => Math.round(v * 10000) / 10000).join(' ');
+  const k = hasSharp ? a.sharpen / 100 : 0;
+  const kernel = [0, -k, 0, -k, 1 + 4 * k, -k, 0, -k, 0]
+    .map(v => Math.round(v * 10000) / 10000).join(' ');
+  return { matrix, kernel };
 }
 
 const look = (partial) => Object.freeze({ ...ADJ_DEFAULTS, ...partial });

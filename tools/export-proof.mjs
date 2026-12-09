@@ -219,5 +219,130 @@ for (const type of ['slide-up', 'slide-down', 'zoom-in']) {
 const fbuf = fs.readFileSync(path.join(W, 'final.mp4'));
 check('faststart: moov before mdat in final.mp4', fbuf.indexOf('moov') > 0 && fbuf.indexOf('moov') < fbuf.indexOf('mdat'), 'moov@' + fbuf.indexOf('moov') + ' mdat@' + fbuf.indexOf('mdat'));
 
+/* ---------- 6. Enhance pass (9 Dec): transitions, flip, fades, reverse, overlays, curve truth ---------- */
+const solid = (name, color, dur = 4) => ff(['-f', 'lavfi', '-i', `color=c=${color}:size=640x360:rate=30:duration=${dur}`,
+  '-f', 'lavfi', '-i', `aevalsrc='0.3*sin(2*PI*440*t)':s=48000:duration=${dur}`,
+  '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', name]);
+solid('red.mp4', '0xE02020'); solid('blue.mp4', '0x2040E0');
+
+// wipeleft: mid-transition the left of the frame is the incoming clip, the right still outgoing
+{
+  const sA = { in: 0, out: 4, speed: 1, volume: 1, transitionOut: 'wipeleft', transitionDur: 1 };
+  const sB = { in: 0, out: 4, speed: 1, volume: 1 };
+  ff(F.segmentArgs(sA, { kind: 'video', hasAudio: true }, 'red.mp4', 'wsegA.mp4', 'p720'));
+  ff(F.segmentArgs(sB, { kind: 'video', hasAudio: true }, 'blue.mp4', 'wsegB.mp4', 'p720'));
+  const j = F.joinArgs([{ name: 'wsegA.mp4', len: 4, transitionOut: 'wipeleft', transitionDur: 1 }, { name: 'wsegB.mp4', len: 4 }], 'wipe.mp4', 'wlist.txt');
+  ff(j.args);
+  const mid = 4 - 0.5; // halfway through the 1s wipe: boundary at frame centre
+  const left = pxAt('wipe.mp4', mid, 200, 360), right = pxAt('wipe.mp4', mid, 1080, 360);
+  // xfade wipeleft ground truth: the incoming clip is revealed from
+  // the RIGHT edge (the wipe boundary travels leftwards).
+  check('wipe: mid-transition right is incoming (blue), left is outgoing (red)',
+    right[2] > 120 && right[0] < 110 && left[0] > 120 && left[2] < 110, JSON.stringify({ left, right }));
+  check('wipe: joined duration = 8 - 1 (overlap)', Math.abs(j.duration - 7) < 0.01, 'dur=' + j.duration);
+}
+// circleopen + slideleft + pixelize render end-to-end through xfade
+for (const t of ['circleopen', 'slideleft', 'pixelize', 'white', 'dissolve']) {
+  const j = F.joinArgs([{ name: 'wsegA.mp4', len: 4, transitionOut: t, transitionDur: 0.6 }, { name: 'wsegB.mp4', len: 4 }], 'tr_' + t + '.mp4', 'wlist.txt');
+  ff(j.args);
+  check('transition renders: ' + t, fs.statSync(path.join(W, 'tr_' + t + '.mp4')).size > 10000);
+}
+// flip: white with a black right half; flipH must move the black half to the left
+ff(['-f', 'lavfi', '-i', 'color=c=white:size=640x360:rate=30:duration=2',
+    '-f', 'lavfi', '-i', "aevalsrc='0.3*sin(2*PI*440*t)':s=48000:duration=2",
+    '-vf', 'drawbox=x=320:y=0:w=320:h=360:color=black:t=fill',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', 'half.mp4']);
+ff(F.segmentArgs({ in: 0, out: 2, speed: 1, volume: 1, flipH: true }, { kind: 'video', hasAudio: true, w: 640, h: 360 }, 'half.mp4', 'seg_flip.mp4', 'p720'));
+{
+  const l = pxAt('seg_flip.mp4', 1, 100, 360), r = pxAt('seg_flip.mp4', 1, 1180, 360);
+  check('flip: hflip moves the black half to the left', l[0] < 60 && r[0] > 190, JSON.stringify({ l, r }));
+}
+// clip fades: dark at the fade-in start, full colour after; dark again at fade-out end
+ff(F.segmentArgs({ in: 0, out: 4, speed: 1, volume: 1, fadeIn: 1, fadeOut: 1 }, { kind: 'video', hasAudio: true }, 'red.mp4', 'seg_fade.mp4', 'p720'));
+{
+  const early = pxAt('seg_fade.mp4', 0.1, 640, 360), mid = pxAt('seg_fade.mp4', 2, 640, 360), late = pxAt('seg_fade.mp4', 3.9, 640, 360);
+  check('fades: fade-in starts near black, mid is full red, fade-out ends near black',
+    early[0] < 70 && mid[0] > 150 && late[0] < 70, JSON.stringify({ early, mid, late }));
+}
+// reverse: a red-then-blue clip must come out blue-then-red
+ff(['-f', 'lavfi', '-i', 'color=c=0xE02020:size=640x360:rate=30:duration=2',
+    '-f', 'lavfi', '-i', 'color=c=0x2040E0:size=640x360:rate=30:duration=2',
+    '-f', 'lavfi', '-i', "aevalsrc='0.3*sin(2*PI*440*t)':s=48000:duration=4",
+    '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0[v]', '-map', '[v]', '-map', '2:a',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', 'redblue.mp4']);
+ff(F.segmentArgs({ in: 0, out: 4, speed: 1, volume: 1, reverse: true }, { kind: 'video', hasAudio: true }, 'redblue.mp4', 'seg_rev.mp4', 'p720'));
+{
+  const first = pxAt('seg_rev.mp4', 0.5, 640, 360), last = pxAt('seg_rev.mp4', 3.5, 640, 360);
+  check('reverse: output opens blue and ends red', first[2] > 120 && first[0] < 110 && last[0] > 120 && last[2] < 110, JSON.stringify({ first, last }));
+}
+// image overlay in the final pass: visible inside its window, gone after it
+{
+  const fp = F.finalPassArgs({ base: 'seg_neutral.mp4', music: [], captionPngs: [], textPngs: [],
+    overlays: [{ name: 'cap0.png', w: 600, x: 10, y: 10, opacity: 1, start: 0, end: 2 }] }, 'final_ovl.mp4', 4);
+  ff(fp);
+  // cap0.png carries its white bar at (340,580) sized 600x70; scaled
+  // to w=600 (factor 0.469) and placed at (10,10), the bar lands at
+  // about (170..451, 282..315) — sample its centre.
+  const inside = pxAt('final_ovl.mp4', 1, 300, 298), outside = pxAt('final_ovl.mp4', 3.5, 300, 298);
+  check('overlay: white bar visible inside its window', inside[0] > 230 && inside[1] > 230, JSON.stringify(inside));
+  check('overlay: gone after its end time (base colour back)', outside[0] > 140 && outside[0] < 235 && outside[1] < 150, JSON.stringify(outside));
+}
+// loudnorm + music fade render smoke
+{
+  const fp = F.finalPassArgs({ base: 'seg_neutral.mp4', music: [{ name: 'music.mp3', in: 0, out: 24, start: 0, volume: 0.8, fadeIn: 1, fadeOut: 1 }], captionPngs: [], textPngs: [], normalize: true }, 'final_norm.mp4', 4);
+  ff(fp);
+  check('loudnorm + music fades: final pass renders with audio', fs.statSync(path.join(W, 'final_norm.mp4')).size > 10000);
+}
+// 4:5 preset renders at 1080x1350
+{
+  ff(F.segmentArgs({ in: 0, out: 2, speed: 1, volume: 1 }, { kind: 'video', hasAudio: true, w: 640, h: 360 }, 'red.mp4', 'seg_p45.mp4', 'p45'));
+  const pr = JSON.parse(run('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', 'seg_p45.mp4']).toString());
+  const v = pr.streams.find(s => s.codec_type === 'video');
+  check('preset 4:5: renders 1080x1350', v.width === 1080 && v.height === 1350, v.width + 'x' + v.height);
+}
+// CURVE TRUTH: the frame at timeline time τ in a curve export is the
+// source frame at curveSourceAt(τ) — the exact map the preview uses.
+{
+  const palette = ['0xFF0000', '0xFF8000', '0xE0E000', '0x00B000', '0x0040FF', '0x9000D0'];
+  const inputs = [];
+  palette.forEach((c) => { inputs.push('-f', 'lavfi', '-i', `color=c=${c}:size=320x180:rate=30:duration=1`); });
+  inputs.push('-f', 'lavfi', '-i', "aevalsrc='0*t':s=48000:duration=6");
+  const fcParts = palette.map((_, i) => `[${i}:v]`).join('') + 'concat=n=6:v=1:a=0[v]';
+  ff([...inputs, '-filter_complex', fcParts, '-map', '[v]', '-map', '6:a', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', 'palette.mp4']);
+  const classify = (px) => {
+    const cents = [[255, 0, 0], [255, 128, 0], [224, 224, 0], [0, 176, 0], [0, 64, 255], [144, 0, 208]];
+    let best = -1, bd = 1e9;
+    cents.forEach((c, i) => { const d = (px[0] - c[0]) ** 2 + (px[1] - c[1]) ** 2 + (px[2] - c[2]) ** 2; if (d < bd) { bd = d; best = i; } });
+    return best;
+  };
+  const clip = { in: 0, out: 6, speed: 1, speedCurve: 'hero', volume: 1 };
+  const csubs = F.expandSpeedCurve(clip);
+  const csegs = [];
+  csubs.forEach((s2, i) => {
+    const out = `pseg${i}.mp4`;
+    ff(F.segmentArgs(s2, { kind: 'video', hasAudio: true }, 'palette.mp4', out, 'p720'));
+    csegs.push({ name: out, len: (s2.out - s2.in) / s2.speed, transitionOut: 'none' });
+  });
+  fs.writeFileSync(path.join(W, 'plist.txt'), csegs.map(s2 => `file '${s2.name}'`).join('\n'));
+  ff(F.joinArgs(csegs, 'palette_curve.mp4', 'plist.txt').args);
+  let compared = 0, matched = 0;
+  const details = [];
+  for (const tau of [0.4, 1.2, 2.0, 2.8, 3.6, 4.4, 5.2, 5.7]) {
+    // Judge at the FRAME time the export actually shows (30 fps
+    // quantisation), and only when the mapped source time sits in
+    // the middle of a colour second — clear of every boundary.
+    const tauF = Math.floor(tau * 30) / 30;
+    const srcT = F.curveSourceAt(clip, tauF);
+    const frac = srcT - Math.floor(srcT);
+    if (frac < 0.3 || frac > 0.7) continue;
+    const got = classify(pxAt('palette_curve.mp4', tauF, 640, 360));
+    const want = classify(pxAt('palette.mp4', Math.min(5.99, srcT), 640, 360));
+    compared++;
+    if (got === want) matched++;
+    details.push(tauF.toFixed(2) + 's→src ' + srcT.toFixed(2) + ': ' + got + (got === want ? '=' : '≠') + want);
+  }
+  check('curve truth: export frame at τ = source frame at curveSourceAt(τ) (preview map)', compared >= 4 && matched === compared, matched + '/' + compared + ' — ' + details.join('; '));
+}
+
 console.log(`\nEXPORT PROOF: ${pass} passed, ${fail} failed — output at ${W}/final.mp4`);
 process.exit(fail ? 1 : 0);

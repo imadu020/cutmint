@@ -1,12 +1,13 @@
 /* CutMint app boot + wiring. */
-import { S, files, uid, changed, onChange, load, resetProject, mediaById, clipLen, clipStarts, timelineDuration, audioSpan, listSavedProjects, openProject, deleteSavedProject, exportBundleText, importBundleText, persistOk, clipCurveExportOnly } from './state.js';
-import { clamp, fmtTime } from './core.js';
-import { PRESETS, safeZoneRects } from './ffargs.js';
+import { S, files, uid, changed, onChange, load, resetProject, mediaById, clipLen, clipStarts, timelineDuration, audioSpan, listSavedProjects, openProject, deleteSavedProject, exportBundleText, importBundleText, persistOk, undo, redo, canUndo, canRedo, historyInit } from './state.js';
+import { clamp, fmtTime, TRANSITIONS } from './core.js';
+import { PRESETS, safeZoneRects, curveFactorAt, extractClipAudioArgs, presetFit } from './ffargs.js';
+import { mediaBytes } from './analysis.js';
 import { snapCut, bpmFromTaps, validBpm } from './beatgrid.js';
 import { bundleFilename } from './bundle.js';
 import { Preview } from './preview.js';
 import { Timeline, escapeHtml } from './timeline.js';
-import { addFiles, renderBin, BUILTIN_MUSIC } from './bin.js';
+import { addFiles, renderBin, BUILTIN_MUSIC, addBuiltinMusic } from './bin.js';
 import { renderCaptionsPanel, wireCaptionsPanel, startSpeechCaptions, speechAvailable } from './captions.js';
 import { runAutoEdit, removeSilence, TARGETS } from './autoedit.js';
 import { runExport } from './export.js';
@@ -25,7 +26,8 @@ export function status(msg) {
 
 /* ---------- preview + timeline ---------- */
 const preview = new Preview({
-  videoA: $('#vidA'), videoB: $('#vidB'), img: $('#stageImg'),
+  videoA: $('#vidA'), videoB: $('#vidB'), img: $('#stageImg'), imgB: $('#imgB'),
+  overlayLayer: $('#ovLayer'),
   caption: $('#capOverlay'), text: $('#textOverlay'), music: document.createElement('audio')
 }, (t, playing) => {
   S.playhead = t;
@@ -44,9 +46,16 @@ $('#btnPlay').addEventListener('click', () => { preview.playing ? preview.pause(
 $('#seekBar').addEventListener('input', (e) => preview.seek(+e.target.value));
 window.addEventListener('keydown', (e) => {
   if (e.target.matches('input,textarea,select')) return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); (e.shiftKey ? redo() : undo()); return; }
+  if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+  if (mod && e.key.toLowerCase() === 'b') { e.preventDefault(); splitAtPlayhead(); return; }
+  if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSelected(); return; }
   if (e.code === 'Space') { e.preventDefault(); preview.playing ? preview.pause() : preview.play(); }
   if (e.key === 'Delete' || e.key === 'Backspace') deleteSelected();
 });
+$('#btnUndo').addEventListener('click', () => { if (!undo()) status('Nothing to undo.'); });
+$('#btnRedo').addEventListener('click', () => { if (!redo()) status('Nothing to redo.'); });
 
 /* ---------- bin ---------- */
 const binRoot = document;
@@ -67,11 +76,12 @@ function deleteSelected() {
   else if (sel.type === 'audio') S.audioClips = S.audioClips.filter(a => a.id !== sel.id);
   else if (sel.type === 'caption') S.captions = S.captions.filter(c => c.id !== sel.id);
   else if (sel.type === 'text') S.texts = S.texts.filter(x => x.id !== sel.id);
+  else if (sel.type === 'overlay') S.overlays = (S.overlays || []).filter(o => o.id !== sel.id);
   S.selected = null;
   changed();
 }
 $('#btnDelete').addEventListener('click', deleteSelected);
-$('#btnSplit').addEventListener('click', () => {
+function splitAtPlayhead() {
   let t = preview.t;
   // With the beat grid on, the split lands on the nearest beat.
   const snapped = snapCut(t, S.beat);
@@ -94,7 +104,114 @@ $('#btnSplit').addEventListener('click', () => {
   S.selected = { type: 'clip', id: second.id };
   changed();
   status('Clip split at ' + fmtTime(t) + '.');
-});
+}
+$('#btnSplit').addEventListener('click', splitAtPlayhead);
+
+function duplicateSelected() {
+  const sel = S.selected;
+  if (!sel) { status('Select a clip or item first, then duplicate.'); return; }
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  if (sel.type === 'clip') {
+    const i = S.clips.findIndex(c => c.id === sel.id);
+    if (i < 0) return;
+    const copy = { ...clone(S.clips[i]), id: uid('c') };
+    S.clips.splice(i + 1, 0, copy);
+    S.selected = { type: 'clip', id: copy.id };
+    status('Clip duplicated.');
+  } else if (sel.type === 'audio') {
+    const a = S.audioClips.find(x => x.id === sel.id);
+    if (!a) return;
+    const copy = { ...clone(a), id: uid('a'), start: a.start + audioSpan(a) };
+    S.audioClips.push(copy); S.selected = { type: 'audio', id: copy.id };
+    status('Music clip duplicated after the original.');
+  } else if (sel.type === 'caption' || sel.type === 'text') {
+    const arr = sel.type === 'caption' ? S.captions : S.texts;
+    const it = arr.find(x => x.id === sel.id);
+    if (!it) return;
+    const len = it.end - it.start;
+    const copy = { ...clone(it), id: uid(sel.type === 'caption' ? 'k' : 'x'), start: it.end, end: it.end + len };
+    arr.push(copy); S.selected = { type: sel.type, id: copy.id };
+    status('Duplicated right after the original.');
+  } else if (sel.type === 'overlay') {
+    const o = (S.overlays || []).find(x => x.id === sel.id);
+    if (!o) return;
+    const copy = { ...clone(o), id: uid('o'), start: o.end, end: o.end + (o.end - o.start) };
+    S.overlays.push(copy); S.selected = { type: 'overlay', id: copy.id };
+    status('Overlay duplicated right after the original.');
+  }
+  changed();
+}
+
+/* Freeze frame: capture the frame on stage right now as a PNG, add
+   it to the bin, and insert it as a 2-second still clip at the
+   playhead (splitting the current clip). The captured frame is the
+   real rendered frame — grade and flips included. */
+async function freezeFrame() {
+  const t = preview.t;
+  const starts = clipStarts();
+  const i = S.clips.findIndex((c, j) => t >= starts[j] - 1e-6 && t < starts[j] + clipLen(c));
+  if (i < 0) { status('Play or scrub to a frame first — Freeze captures the frame under the playhead.'); return; }
+  const clip = S.clips[i];
+  const m = mediaById(clip.mediaId);
+  const el = (m && m.kind === 'image') ? $('#stageImg') : $('#vidA');
+  const w = el.videoWidth || el.naturalWidth || 0, h = el.videoHeight || el.naturalHeight || 0;
+  if (!w || !h) { status('The frame is not ready yet — let the preview load, then try again.'); return; }
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  cv.getContext('2d').drawImage(el, 0, 0, w, h);
+  const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+  if (!blob) { status('Could not capture the frame.'); return; }
+  const file = new File([blob], 'freeze-' + (Math.round(t * 10) / 10) + 's.png', { type: 'image/png' });
+  const before = new Set(S.media.map(x => x.id));
+  await addFiles([file], status);
+  const nm = S.media.find(x => !before.has(x.id));
+  if (!nm) return;
+  const still = { id: uid('c'), mediaId: nm.id, in: 0, out: 2, volume: 1, muted: false, speed: 1, transitionOut: 'none', transitionDur: 0.5 };
+  if (t > starts[i] + 0.05 && t < starts[i] + clipLen(clip) - 0.05) {
+    const cutSrc = clip.in + (t - starts[i]) * (clip.speed || 1);
+    const second = { ...clip, id: uid('c'), in: Math.round(cutSrc * 1000) / 1000 };
+    const origTransition = clip.transitionOut;
+    clip.out = Math.round(cutSrc * 1000) / 1000;
+    clip.transitionOut = 'none';
+    second.transitionOut = origTransition;
+    S.clips.splice(i + 1, 0, still, second);
+  } else {
+    S.clips.splice(i + 1, 0, still);
+  }
+  S.selected = { type: 'clip', id: still.id };
+  status('Frame frozen — a 2-second still was inserted at the playhead. Trim it like any clip.');
+  changed();
+}
+$('#btnFreeze').addEventListener('click', () => { freezeFrame(); });
+
+/* Extract a clip's audio onto the music track as its own bin file,
+   so it can be trimmed, faded and moved independently. */
+async function extractAudio(clip) {
+  const m = mediaById(clip.mediaId);
+  if (!m || m.kind === 'image' || m.hasAudio === false) { status('This clip has no audio to extract.'); return; }
+  try {
+    status('Loading the engine to extract the audio…');
+    await ffw.loadEngine((p, msg) => status(msg));
+    const bytes = await mediaBytes(m);
+    await ffw.writeFile('extract-src', bytes);
+    await ffw.exec(extractClipAudioArgs('extract-src', 'extract-out.m4a', clip));
+    const out = await ffw.readFile('extract-out.m4a');
+    const file = new File([out], m.name.replace(/\.[^.]+$/, '') + ' (audio).m4a', { type: 'audio/mp4' });
+    const before = new Set(S.media.map(x => x.id));
+    await addFiles([file], status);
+    const nm = S.media.find(x => !before.has(x.id));
+    if (!nm) return;
+    const starts = clipStarts();
+    const ci = S.clips.findIndex(c => c.id === clip.id);
+    const span = clip.out - clip.in;
+    S.audioClips.push({ id: uid('a'), mediaId: nm.id, in: 0, out: span, start: ci >= 0 ? starts[ci] : 0, span, loop: false, volume: 1 });
+    status('Audio extracted to the music track at the clip position' + ((clip.speed || 1) !== 1 ? ' — at its natural speed (the clip itself plays at ' + clip.speed + '×).' : '.'));
+    changed();
+  } catch (err) {
+    status('Extract audio failed: ' + (err && err.message ? err.message : err));
+  }
+}
+
 
 /* ---------- captions / text ---------- */
 wireCaptionsPanel(document, preview, status);
@@ -179,6 +296,7 @@ $('#btnExport').addEventListener('click', async () => {
       preset: $('#expPreset').value,
       burnCaptions: $('#expCaps').checked,
       duck: $('#expDuck').checked,
+      normalize: $('#expNorm') ? $('#expNorm').checked : false,
       filename: $('#expName').value.trim() || 'cutmint-video.mp4',
       ui: { progress: (f, label) => { $('#expBar').style.transform = 'scaleX(' + f + ')'; $('#expLabel').textContent = label; } }
     });
@@ -257,8 +375,86 @@ function renderProjects() {
 }
 
 /* ---------- inspector ---------- */
-function presetIsCrop() { const p = ($('#expPreset') || {}).value || S.exportPreset; return p === 'shorts' || p === 'square'; }
+function presetIsCrop() { const p = ($('#expPreset') || {}).value || S.exportPreset; return presetFit(p) === 'crop'; }
 function num(v, d = 2) { return Math.round(v * 100) / 100; }
+
+/* Speed-curve graph + custom-points editor. The graph plots the
+   curve's relative factor over the clip (curveFactorAt — the same
+   function the export expands from). Custom points: drag to move,
+   double-click empty space to add, double-click a point to remove
+   it. Points are stored as clip.curvePoints [{t, speed}] and the
+   export/preview read them through the same factor function. */
+function wireCurveEditor(el, c) {
+  const box = el.querySelector('#curveBox');
+  const cv = el.querySelector('#curveCanvas');
+  const hint = el.querySelector('#curveHint');
+  if (!box || !cv) return;
+  const kind = c.speedCurve;
+  if (!kind || kind === 'none') { box.style.display = 'none'; return; }
+  box.style.display = 'block';
+  const custom = kind === 'custom';
+  hint.textContent = custom
+    ? 'Drag the points to shape the ramp. Double-click the graph to add a point, double-click a point to remove it. The preview plays your curve live.'
+    : 'This preset\'s speed shape across the clip. The preview now plays curves live — what you see is what exports.';
+  const W = cv.width, H = cv.height, PAD = 8;
+  const x2px = (t) => PAD + t * (W - 2 * PAD);
+  const yMax = 3;
+  const y2px = (v) => H - PAD - (Math.min(v, yMax) / yMax) * (H - 2 * PAD);
+  const px2t = (x) => clamp((x - PAD) / (W - 2 * PAD), 0, 1);
+  const px2v = (y) => clamp((1 - (y - PAD) / (H - 2 * PAD)) * yMax, 0.1, 4);
+  function draw() {
+    const g = cv.getContext('2d');
+    g.clearRect(0, 0, W, H);
+    g.strokeStyle = 'rgba(255,255,255,.18)';
+    g.beginPath(); g.moveTo(0, y2px(1)); g.lineTo(W, y2px(1)); g.stroke();
+    g.strokeStyle = '#2dd4bf'; g.lineWidth = 2; g.beginPath();
+    for (let i = 0; i <= 60; i++) {
+      const t = i / 60, x = x2px(t), y = y2px(curveFactorAt(c, t));
+      i ? g.lineTo(x, y) : g.moveTo(x, y);
+    }
+    g.stroke();
+    if (custom && Array.isArray(c.curvePoints)) {
+      g.fillStyle = '#fff';
+      for (const pt of c.curvePoints) {
+        g.beginPath(); g.arc(x2px(pt.t), y2px(pt.speed), 4.5, 0, 7); g.fill();
+      }
+    }
+  }
+  draw();
+  if (!custom) return;
+  if (!Array.isArray(c.curvePoints) || c.curvePoints.length < 2) c.curvePoints = [{ t: 0, speed: 1 }, { t: 1, speed: 1 }];
+  let dragPt = null;
+  const pos = (e) => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * (W / r.width), y: (e.clientY - r.top) * (H / r.height) }; };
+  const nearPt = (p) => c.curvePoints.findIndex(pt => Math.abs(x2px(pt.t) - p.x) < 10 && Math.abs(y2px(pt.speed) - p.y) < 10);
+  cv.addEventListener('pointerdown', (e) => {
+    const i = nearPt(pos(e));
+    if (i >= 0) { dragPt = i; cv.setPointerCapture(e.pointerId); }
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (dragPt === null) return;
+    const p = pos(e);
+    const pt = c.curvePoints[dragPt];
+    const prev = c.curvePoints[dragPt - 1], next = c.curvePoints[dragPt + 1];
+    pt.t = Math.round(clamp(px2t(p.x), prev ? prev.t + 0.02 : 0, next ? next.t - 0.02 : 1) * 100) / 100;
+    pt.speed = Math.round(px2v(p.y) * 20) / 20;
+    draw();
+    preview.render(preview.t);
+  });
+  const endDrag = () => { if (dragPt !== null) { dragPt = null; changed(); } };
+  cv.addEventListener('pointerup', endDrag);
+  cv.addEventListener('dblclick', (e) => {
+    const p = pos(e);
+    const i = nearPt(p);
+    if (i >= 0) {
+      if (c.curvePoints.length > 2) { c.curvePoints.splice(i, 1); draw(); changed(); }
+    } else {
+      c.curvePoints.push({ t: Math.round(px2t(p.x) * 100) / 100, speed: Math.round(px2v(p.y) * 20) / 20 });
+      c.curvePoints.sort((a, b) => a.t - b.t);
+      draw(); changed();
+    }
+  });
+}
+
 function renderInspector() {
   const el = $('#inspector');
   const sel = S.selected;
@@ -268,41 +464,75 @@ function renderInspector() {
     const c = S.clips.find(x => x.id === sel.id);
     if (!c) { el.innerHTML = ''; return; }
     const m = mediaById(c.mediaId);
+    const transOpts = [['none', 'Cut (none)'], ...TRANSITIONS.map(t => [t.id, t.label])]
+      .map(([v, l]) => `<option value="${v}"${(c.transitionOut || 'none') === v ? ' selected' : ''}>${l}</option>`).join('');
+    const span = c.out - c.in;
+    const revTooLong = span > 20;
     el.innerHTML = `<p><b>${escapeHtml(m ? m.name : 'missing file')}</b></p>
       <div class="insp-grid">
       <label>Start (s)<input type="number" id="iIn" step="0.1" value="${num(c.in)}"></label>
       <label>End (s)<input type="number" id="iOut" step="0.1" value="${num(c.out)}"></label>
       <label>Volume<input type="range" id="iVol" min="0" max="1" step="0.05" value="${c.volume}"></label>
       <label>Speed
-        <select id="iSpeed">${[0.5, 0.75, 1, 1.25, 1.5, 2].map(s => `<option value="${s}"${s === (c.speed || 1) ? ' selected' : ''}>${s}×</option>`).join('')}</select></label>
-      <label>Transition out
-        <select id="iTrans">
-          <option value="none"${c.transitionOut === 'none' ? ' selected' : ''}>Cut (none)</option>
-          <option value="fade"${c.transitionOut === 'fade' ? ' selected' : ''}>Crossfade</option>
-          <option value="black"${c.transitionOut === 'black' ? ' selected' : ''}>Dip to black</option>
-        </select></label>
+        <select id="iSpeed">${[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4].map(v => `<option value="${v}"${v === (c.speed || 1) ? ' selected' : ''}>${v}×</option>`).join('')}</select></label>
+      <label>Custom speed (×)<input type="number" id="iSpeedNum" step="0.05" min="0.1" max="8" value="${c.speed || 1}"></label>
+      <label>Transition to next clip
+        <select id="iTrans">${transOpts}</select></label>
       <label>Transition (s)<input type="number" id="iTransDur" step="0.1" min="0.1" max="2" value="${c.transitionDur || 0.5}"></label>
+      <label>Fade in (s)<input type="number" id="iFadeIn" step="0.1" min="0" max="5" value="${c.fadeIn || 0}"></label>
+      <label>Fade out (s)<input type="number" id="iFadeOut" step="0.1" min="0" max="5" value="${c.fadeOut || 0}"></label>
       </div>
       <label>Speed curve
-        <select id="iCurve">${[['none','None — constant speed'],['montage','Montage'],['hero','Hero'],['bullet','Bullet'],['jumpcut','Jump cut'],['flashin','Flash in'],['flashout','Flash out']].map(([v,l]) => `<option value="${v}"${(c.speedCurve || 'none') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
-      ${clipCurveExportOnly(c) ? '<p class="hint curve-badge" id="curveBadge">⚠ Curve applies on export — the preview plays at one speed and cannot show the curve, but the timeline length stays truthful.</p>' : ''}
+        <select id="iCurve">${[['none','None — constant speed'],['montage','Montage'],['hero','Hero'],['bullet','Bullet'],['jumpcut','Jump cut'],['flashin','Flash in'],['flashout','Flash out'],['custom','Custom — draw your own']].map(([v,l]) => `<option value="${v}"${(c.speedCurve || 'none') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <div class="curve-box" id="curveBox" style="display:none">
+        <canvas id="curveCanvas" width="260" height="96"></canvas>
+        <p class="hint" id="curveHint"></p>
+      </div>
       ${(presetIsCrop() ? `<label>Focus X<input type="range" id="iFocusX" min="0" max="1" step="0.01" value="${c.focusX ?? 0.5}"></label>
       <label>Focus Y<input type="range" id="iFocusY" min="0" max="1" step="0.01" value="${c.focusY ?? 0.5}"></label>
       <label>Zoom<input type="range" id="iZoom" min="1" max="2" step="0.05" value="${c.zoom ?? 1}"></label>` : '')}
+      <label><input type="checkbox" id="iFlipH"${c.flipH ? ' checked' : ''}> Mirror (flip horizontal)</label>
+      <label><input type="checkbox" id="iFlipV"${c.flipV ? ' checked' : ''}> Flip vertical</label>
+      <label><input type="checkbox" id="iReverse"${c.reverse ? ' checked' : ''}${revTooLong ? ' disabled' : ''}> Play in reverse${revTooLong ? ' (needs a clip of 20s or less)' : ''}</label>
+      ${c.reverse ? '<p class="hint">Reverse previews frame-by-frame (a browser video cannot play backwards) — the export plays it fully reversed.</p>' : ''}
       <label><input type="checkbox" id="iMute"${c.muted ? ' checked' : ''}> Mute clip audio</label>
-      <button class="btn" id="iDel" type="button">Delete clip</button>`;
+      <div class="insp-actions">
+        <button class="btn" id="iDup" type="button">Duplicate</button>
+        <button class="btn" id="iExtract" type="button">Extract audio</button>
+        <button class="btn" id="iDel" type="button">Delete clip</button>
+      </div>`;
     bind('iIn', 'change', e => { c.in = clamp(+e.target.value || 0, 0, c.out - 0.2); changed(); });
     bind('iOut', 'change', e => { const max = m && m.kind !== 'image' ? m.dur : c.in + 3600; c.out = clamp(+e.target.value || 0, c.in + 0.2, max); changed(); });
     bind('iVol', 'input', e => { c.volume = +e.target.value; preview.render(preview.t); changed(); });
     bind('iMute', 'change', e => { c.muted = e.target.checked; changed(); });
     bind('iSpeed', 'change', e => { c.speed = +e.target.value; changed(); });
-    bind('iCurve', 'change', e => { c.speedCurve = e.target.value === 'none' ? null : e.target.value; changed(); });
+    bind('iSpeedNum', 'change', e => { c.speed = clamp(+e.target.value || 1, 0.1, 8); changed(); });
+    bind('iCurve', 'change', e => {
+      c.speedCurve = e.target.value === 'none' ? null : e.target.value;
+      if (c.speedCurve === 'custom' && (!Array.isArray(c.curvePoints) || c.curvePoints.length < 2)) {
+        c.curvePoints = [{ t: 0, speed: 1 }, { t: 0.5, speed: 2 }, { t: 1, speed: 1 }];
+      }
+      if (c.speedCurve) c.reverse = undefined;
+      changed();
+    });
     bind('iFocusX', 'input', e => { c.focusX = +e.target.value; preview.render(preview.t); changed(); });
     bind('iFocusY', 'input', e => { c.focusY = +e.target.value; preview.render(preview.t); changed(); });
     bind('iZoom', 'input', e => { c.zoom = +e.target.value; preview.render(preview.t); changed(); });
     bind('iTrans', 'change', e => { c.transitionOut = e.target.value; changed(); });
     bind('iTransDur', 'change', e => { c.transitionDur = clamp(+e.target.value || 0.5, 0.1, 2); changed(); });
+    bind('iFadeIn', 'change', e => { c.fadeIn = clamp(+e.target.value || 0, 0, 5) || undefined; changed(); });
+    bind('iFadeOut', 'change', e => { c.fadeOut = clamp(+e.target.value || 0, 0, 5) || undefined; changed(); });
+    bind('iFlipH', 'change', e => { c.flipH = e.target.checked || undefined; preview.render(preview.t); changed(); });
+    bind('iFlipV', 'change', e => { c.flipV = e.target.checked || undefined; preview.render(preview.t); changed(); });
+    bind('iReverse', 'change', e => {
+      c.reverse = e.target.checked || undefined;
+      if (c.reverse) { c.speedCurve = null; status('Reverse on — any speed curve was removed (the two never combine).'); }
+      changed();
+    });
+    bind('iDup', 'click', duplicateSelected);
+    bind('iExtract', 'click', () => extractAudio(c));
     bind('iDel', 'click', deleteSelected);
+    wireCurveEditor(el, c);
   } else if (sel.type === 'audio') {
     const a = S.audioClips.find(x => x.id === sel.id);
     if (!a) { el.innerHTML = ''; return; }
@@ -312,6 +542,8 @@ function renderInspector() {
       <label>Starts at (s)<input type="number" id="iStart" step="0.5" value="${num(a.start)}"></label>
       <label>Length (s)<input type="number" id="iSpan" step="0.5" value="${num(audioSpan(a))}"></label>
       <label>Volume<input type="range" id="iVol" min="0" max="1" step="0.05" value="${a.volume}"></label>
+      <label>Fade in (s)<input type="number" id="iFadeIn" step="0.1" min="0" max="10" value="${a.fadeIn || 0}"></label>
+      <label>Fade out (s)<input type="number" id="iFadeOut" step="0.1" min="0" max="10" value="${a.fadeOut || 0}"></label>
       </div>
       <label><input type="checkbox" id="iLoop"${a.loop ? ' checked' : ''}> Loop to fill its length</label>
       <button class="btn" id="iDel" type="button">Delete music</button>`;
@@ -319,6 +551,8 @@ function renderInspector() {
     bind('iSpan', 'change', e => { a.span = clamp(+e.target.value || 1, 0.3, a.loop ? 3600 : (a.out - a.in)); changed(); });
     bind('iVol', 'input', e => { a.volume = +e.target.value; preview.render(preview.t); changed(); });
     bind('iLoop', 'change', e => { a.loop = e.target.checked; changed(); });
+    bind('iFadeIn', 'change', e => { a.fadeIn = clamp(+e.target.value || 0, 0, 10) || undefined; changed(); });
+    bind('iFadeOut', 'change', e => { a.fadeOut = clamp(+e.target.value || 0, 0, 10) || undefined; changed(); });
     bind('iDel', 'click', deleteSelected);
   } else if (sel.type === 'caption') {
     const c = S.captions.find(x => x.id === sel.id);
@@ -365,6 +599,28 @@ function renderInspector() {
     bind('iAnimType', 'change', bindAnim);
     bind('iAnimDur', 'change', bindAnim);
     bind('iDel', 'click', deleteSelected);
+  } else if (sel.type === 'overlay') {
+    const o = (S.overlays || []).find(v => v.id === sel.id);
+    if (!o) { el.innerHTML = ''; return; }
+    const m = mediaById(o.mediaId);
+    el.innerHTML = `<p><b>▣ ${escapeHtml(m ? m.name : 'missing file')}</b></p>
+      <div class="insp-grid">
+      <label>Start (s)<input type="number" id="iStart" step="0.1" value="${num(o.start)}"></label>
+      <label>End (s)<input type="number" id="iEnd" step="0.1" value="${num(o.end)}"></label>
+      <label>Size (% of width)<input type="range" id="iScale" min="5" max="100" step="1" value="${Math.round((o.scale || 0.25) * 100)}"></label>
+      <label>Opacity<input type="range" id="iOpacity" min="0.05" max="1" step="0.05" value="${o.opacity === undefined ? 1 : o.opacity}"></label>
+      </div>
+      <p class="hint">Drag the image on the stage to place it. It stays on top of the video between its start and end times — a logo, a sticker, or a picture-in-picture still.</p>
+      <div class="insp-actions">
+        <button class="btn" id="iDup" type="button">Duplicate</button>
+        <button class="btn" id="iDel" type="button">Delete overlay</button>
+      </div>`;
+    bind('iStart', 'change', e => { o.start = Math.max(0, +e.target.value || 0); if (o.end <= o.start) o.end = o.start + 0.3; changed(); });
+    bind('iEnd', 'change', e => { o.end = Math.max(o.start + 0.3, +e.target.value || 0); changed(); });
+    bind('iScale', 'input', e => { o.scale = (+e.target.value) / 100; preview.render(preview.t); changed(); });
+    bind('iOpacity', 'input', e => { o.opacity = +e.target.value; preview.render(preview.t); changed(); });
+    bind('iDup', 'click', duplicateSelected);
+    bind('iDel', 'click', deleteSelected);
   }
 }
 
@@ -397,7 +653,7 @@ function updateStageShape() {
   }
   stage.style.maxWidth = '';
   stage.style.margin = '';
-  const crop = preset === 'shorts' || preset === 'square';
+  const crop = presetFit(preset) === 'crop';
   stage.dataset.fit = crop ? 'crop' : 'pad';
   $('#shapeLabel').textContent = 'Preview shape: ' + dims.label + ' — export renders exactly ' + dims.w + '×' + dims.h +
     (crop ? ' — centre-cropped to fill.' : ' — letterboxed, full frame kept.');
@@ -492,6 +748,9 @@ $('#bundleImport').addEventListener('change', async (e) => {
 function renderAll() {
   const ae = document.activeElement;
   renderBin(binRoot, status);
+  const ub = $('#btnUndo'), rb = $('#btnRedo');
+  if (ub) ub.disabled = !canUndo();
+  if (rb) rb.disabled = !canRedo();
   const projCard = $('#projectsCard');
   if (projCard && !projCard.contains(ae)) renderProjects();
   timeline.render();
@@ -510,12 +769,60 @@ function renderAll() {
 }
 onChange(renderAll);
 
+/* ---------- one-tap templates ----------
+   Templates only SET UP a project (shape, starter text, music,
+   beat grid, slideshow clips from the user's own photos). They
+   never invent media, and every choice stays editable. */
+document.querySelectorAll('[data-template]').forEach(btn => btn.addEventListener('click', () => {
+  const kind = btn.dataset.template;
+  const note = $('#tplStatus');
+  const say = (msg) => { if (note) note.textContent = msg; status(msg); };
+  if (kind === 'shorts') {
+    S.exportPreset = 'shorts';
+    if (!S.texts.length) {
+      const x = { id: uid('x'), start: 0, end: 3, text: 'My first Short', pos: 'middle', size: 64, color: '#FFFFFF', styleId: 'bold-pop' };
+      S.texts.push(x);
+    }
+    say('Shorts starter ready: 9:16 shape' + (S.clips.length ? '' : ' — now add a portrait clip from Media') + '. A title text sits at the start; edit or delete it on the timeline.');
+  } else if (kind === 'montage') {
+    S.beat = { ...(S.beat || {}), bpm: (S.beat && S.beat.bpm) || 120, enabled: true };
+    if (!S.audioClips.length) {
+      const track = BUILTIN_MUSIC[0];
+      const id = addBuiltinMusic(track);
+      S.audioClips.push({ id: uid('a'), mediaId: id, in: 0, out: 90, start: 0, span: 90, loop: true, volume: 0.8 });
+      say('Beat montage ready: beat grid on at ' + S.beat.bpm + ' BPM and "' + track.name.split(' — ')[0] + '" on the music track. Add clips, then trim their ends — cuts snap to the beat.');
+    } else {
+      say('Beat montage ready: beat grid on at ' + S.beat.bpm + ' BPM. Trim clip ends and they snap to the beat.');
+    }
+  } else if (kind === 'slideshow') {
+    const imgs = S.media.filter(m => m.kind === 'image' && !m.missing);
+    if (!imgs.length) { say('Add some photos in Media first — the slideshow is built from your own pictures.'); return; }
+    imgs.forEach((m, i) => {
+      S.clips.push({ id: uid('c'), mediaId: m.id, in: 0, out: 3, volume: 1, muted: false, speed: 1, transitionOut: i < imgs.length - 1 ? 'fade' : 'none', transitionDur: 0.5 });
+    });
+    S.selected = S.clips.length ? { type: 'clip', id: S.clips[S.clips.length - imgs.length].id } : S.selected;
+    say('Slideshow built: ' + imgs.length + ' photos, 3 seconds each with crossfades. Press play, then Export.');
+  }
+  changed();
+}));
+
 /* ---------- shell ---------- */
 initShell({ preview, status });
 
 /* ---------- boot ---------- */
 const restored = load();
+historyInit();
 renderAll();
+/* Guide-page deep links: /#preset=shorts&tool=captions opens the
+   editor with that shape and panel ready (the SEO guide pages link
+   here). Hash only — the canonical URL stays /. */
+try {
+  const h = new URLSearchParams((location.hash || '').replace(/^#/, ''));
+  const p = h.get('preset');
+  if (p && PRESETS[p]) { S.exportPreset = p; updateStageShape(); changed(); }
+  const tool = h.get('tool');
+  if (tool) { const b = document.querySelector('[data-tool="' + tool + '"]'); if (b) b.click(); }
+} catch (e) {}
 preview.seek(0);
 if (restored && S.media.some(m => m.missing)) {
   status('Project restored. Some files need re-linking (red items in the bin) — browsers cannot keep your files between visits, only the project structure.');
