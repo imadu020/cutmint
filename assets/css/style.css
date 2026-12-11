@@ -408,3 +408,8 @@ body{overflow-x:hidden}
 .insp-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
 .insp-actions .btn{flex:1 1 auto}
 .blk.overlay{background:#e3f2fd;border-color:#90caf9}
+
+
+/* Accessibility (11 Dec audit): skip link */
+.skip-link{position:absolute;left:-9999px;top:0;background:#111;color:#fff;padding:12px 16px;z-index:9999;border-radius:0 0 8px 0;font-weight:600}
+.skip-link:focus{left:0}
