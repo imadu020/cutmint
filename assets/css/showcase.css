@@ -1,0 +1,19 @@
+/* CutMint showcase hero — Awwwards layer, lightweight. Editor shell untouched. */
+.showcase{background:#050505;color:#f2fbf8;padding:clamp(40px,6vw,72px) 18px clamp(34px,5vw,56px);position:relative;overflow:hidden}
+.showcase canvas.sc-bg{position:absolute;inset:0;width:100%;height:100%;opacity:.5;pointer-events:none}
+.sc-in{position:relative;max-width:1060px;margin:0 auto;text-align:center}
+.sc-eyebrow{font-size:12px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:#00BFA5;margin:0 0 14px}
+.sc-in h1{font-size:clamp(2.4rem,6vw,4.4rem);line-height:1.02;letter-spacing:-.03em;font-weight:800;margin:0 auto 16px;max-width:900px}
+.sc-in h1 .grad{background:linear-gradient(92deg,#00BFA5,#7CF5DC 55%,#00E5FF);-webkit-background-clip:text;background-clip:text;color:transparent}
+.sc-sub{color:rgba(242,251,248,.82);font-size:clamp(1.05rem,2vw,1.25rem);max-width:720px;margin:0 auto 26px;line-height:1.55}
+.sc-cta{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-bottom:14px}
+.sc-btn{background:#00BFA5;color:#03211b;font-weight:800;border:none;border-radius:999px;padding:15px 30px;font-size:17px;cursor:pointer;min-height:52px}
+.sc-btn:hover{background:#7CF5DC}
+.sc-btn.ghost{background:rgba(255,255,255,.06);color:#f2fbf8;border:1px solid rgba(255,255,255,.28);backdrop-filter:blur(12px)}
+.sc-note{color:rgba(242,251,248,.6);font-size:14px;margin:0 0 30px}
+.sc-glass{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;text-align:left}
+.sc-card{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:16px 18px;backdrop-filter:blur(12px)}
+.sc-card b{display:block;font-size:16px;margin-bottom:5px}
+.sc-card span{color:rgba(242,251,248,.72);font-size:14.5px;line-height:1.5}
+.sc-card .vs{color:#00BFA5;font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+@media (prefers-reduced-motion:reduce){.showcase canvas.sc-bg{display:none}}
