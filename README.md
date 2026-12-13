@@ -39,3 +39,10 @@ uploads — all processing happens on the user's device.
 - GA4 (`G-6K6K2BD7PW`) and Adsterra (via `assets/js/ads.js`) are live on
   all pages. The Adsterra Smartlink fires once per session on MP4 export,
   after the download has started (download-first).
+
+## Live site & guides
+- Editor: https://cutmint.pages.dev/
+- Change video aspect ratio (crop vs pad + crop-loss checker): https://cutmint.pages.dev/change-video-aspect-ratio/
+- Remove silence from a video: https://cutmint.pages.dev/remove-silence-from-video/
+- Free CapCut alternative: https://cutmint.pages.dev/capcut-alternative/
+- Best free online video editors: https://cutmint.pages.dev/best-free-online-video-editors/
