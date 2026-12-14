@@ -149,15 +149,24 @@ export class Timeline {
         const dt = (ev.clientX - startX) / this.px;
         this.applyDrag(type, item, orig, edge, dt, idx, starts);
         this.render();
-        this.preview.render(S.playhead || 0);
+        if (type === 'clip' && edge && idx >= 0) {
+          // Preview follows the edge being trimmed, so the user sees the
+          // exact frame they are cutting to while they drag.
+          const st = clipStarts()[idx];
+          this.preview.seek(Math.max(0, edge === 'l' ? st : st + clipLen(item) - 0.05));
+        } else {
+          this.preview.render(S.playhead || 0);
+        }
       };
       const up = () => {
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
         changed();
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
       changed();
     });
   }

@@ -130,7 +130,7 @@ label input[type="text"],label input[type="number"],label select{width:100%;marg
 .tl-label{width:76px;flex:none;font-size:11px;font-weight:700;color:var(--muted);padding:6px 4px;text-align:right}
 .tl-lane{position:relative;flex:1;height:44px;background:#f6faf8;border-radius:7px}
 .tl-track[data-track="caption"] .tl-lane,.tl-track[data-track="text"] .tl-lane{height:36px}
-.blk{position:absolute;top:3px;bottom:3px;border-radius:6px;background:#bfe9df;border:1px solid var(--mint-dark);overflow:hidden;cursor:grab;padding:3px 8px;font-size:11px}
+.blk{position:absolute;top:3px;bottom:3px;border-radius:6px;background:#bfe9df;border:1px solid var(--mint-dark);overflow:hidden;cursor:grab;padding:3px 30px;font-size:11px;touch-action:none}
 .blk.sel{outline:2px solid var(--ink);z-index:3}
 .blk.missing{background:#f3c1c1;border-color:var(--danger)}
 .blk.audio{background:#ffe9b8;border-color:#c79a2d}
@@ -138,10 +138,12 @@ label input[type="text"],label input[type="number"],label select{width:100%;marg
 .blk.txt{background:#ecd9ff;border-color:#8a5fc0;top:2px;bottom:2px}
 .blk-name{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:700}
 .blk-sub{font-size:10px;color:#33524a}
-.trim{position:absolute;top:0;bottom:0;width:24px;cursor:ew-resize;z-index:2}
-.trim::after{content:"";position:absolute;top:0;bottom:0;left:50%;width:4px;transform:translateX(-50%);background:rgba(3,69,59,.45);border-radius:2px}
-.trim:hover::after{background:var(--mint-dark)}
-.trim.l{left:-10px}.trim.r{right:-10px}
+.trim{position:absolute;top:0;bottom:0;width:28px;cursor:ew-resize;z-index:2;touch-action:none}
+.trim::after{content:"";position:absolute;top:15%;bottom:15%;width:5px;background:rgba(3,69,59,.55);border-radius:3px}
+.trim:hover::after,.trim:active::after{background:var(--mint-dark)}
+.trim.l{left:0}.trim.l::after{left:3px}
+.trim.r{right:0}.trim.r::after{right:3px}
+@media (pointer:coarse){.trim{width:38px}.blk{padding-left:40px;padding-right:40px}}
 .tl-playhead{position:absolute;top:0;bottom:0;width:2px;background:#e23c3c;z-index:6;pointer-events:none}
 .tl-hint{margin:6px 2px}
 .row-btns{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
