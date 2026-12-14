@@ -66,6 +66,29 @@ export default function (test, near) {
     assert.ok(s.includes('[1:a]atrim=0:30.000'), s);
     assert.ok(s.includes('[2:v]overlay'), s);
   });
+  test('ffargs: target-size plan fits 16MB WhatsApp cap math', () => {
+    const plan = F.targetSizePlan(16, 60, 'shorts');
+    assert.equal(plan.targetMB, 16);
+    // 16MB decimal, 94% headroom, 60s -> ~2005 kbps total
+    assert.ok(plan.totalKbps > 1900 && plan.totalKbps < 2100, 'total ' + plan.totalKbps);
+    assert.equal(plan.audioKbps, 128);
+    assert.equal(plan.videoKbps, plan.totalKbps - 128);
+    assert.ok(plan.w < 1080 && plan.h < 1920, 'frame shrinks to feed bitrate: ' + plan.w + 'x' + plan.h);
+    assert.equal(plan.w % 2, 0); assert.equal(plan.h % 2, 0);
+    const a = F.compressArgs('final.mp4', 'compressed.mp4', plan).join(' ');
+    assert.ok(a.includes('-b:v ' + plan.videoKbps + 'k'), a);
+    assert.ok(a.includes('-maxrate') && a.includes('-bufsize'));
+    assert.ok(a.includes('scale=' + plan.w + ':' + plan.h));
+    assert.ok(a.endsWith('compressed.mp4'));
+  });
+  test('ffargs: target-size plan keeps frame when bitrate is plenty, rejects no target', () => {
+    const plan = F.targetSizePlan(50, 30, 'p720');
+    assert.equal(plan.w, 1280); assert.equal(plan.h, 720);
+    assert.equal(F.targetSizePlan(0, 60, 'p720'), null);
+    const low = F.targetSizePlan(16, 600, 'p1080');
+    assert.ok(low.videoKbps >= 80 && low.audioKbps === 64, JSON.stringify(low));
+    assert.ok(low.w >= 160 && low.h >= 160);
+  });
   test('ffargs: final pass with nothing to do returns null', () => {
     assert.equal(F.finalPassArgs({ base: 'j.mp4' }, 'o.mp4', 10), null);
   });

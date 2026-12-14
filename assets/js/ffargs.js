@@ -532,6 +532,43 @@ export function finalPassArgs(inp, outName, totalDur) {
   return args;
 }
 
+/* ---------- Target-size compression (WhatsApp / slow internet) ----------
+   Honest local plan: from the finished timeline duration we derive a
+   total bitrate that should land near the chosen MB cap, reserve a
+   sensible AAC share, and shrink the frame when the bitrate cannot
+   feed the export shape (a smaller clean frame beats a blocky big
+   one). MB here is decimal (1 MB = 1,000,000 bytes, as WhatsApp-style
+   limits are quoted) and the plan aims at 94% of the cap to leave
+   container headroom; export.js re-checks the real bytes and retries
+   lower if the first encode overshoots. Nothing is uploaded. */
+export const SIZE_TARGETS_MB = Object.freeze([16, 25, 50]);
+export function targetSizePlan(targetMB, durationSec, preset, scale = 1) {
+  const mb = +targetMB || 0;
+  const dur = Math.max(0.1, +durationSec || 0);
+  if (!mb) return null;
+  const { w, h } = presetDims(preset);
+  const totalKbps = Math.max(160, Math.floor((mb * 1000000 * 8 * 0.94 * clamp(scale, 0.2, 1)) / dur / 1000));
+  const audioKbps = totalKbps >= 1600 ? 128 : totalKbps >= 800 ? 96 : 64;
+  const videoKbps = Math.max(80, totalKbps - audioKbps);
+  // ~0.07 bits/pixel/frame at 30fps is a fair x264 veryfast budget.
+  const maxPixels = (videoKbps * 1000) / (30 * 0.07);
+  const shrink = Math.min(1, Math.sqrt(maxPixels / (w * h)));
+  const even = (v) => Math.max(160, Math.round(v / 2) * 2);
+  return {
+    targetMB: mb, durationSec: dur, totalKbps, audioKbps, videoKbps,
+    w: even(w * shrink), h: even(h * shrink), fps: 30
+  };
+}
+export function compressArgs(inp, outName, plan) {
+  return ['-i', inp,
+    '-vf', `scale=${plan.w}:${plan.h}:flags=lanczos,fps=${plan.fps}`,
+    '-c:v', 'libx264', '-preset', 'veryfast',
+    '-b:v', plan.videoKbps + 'k', '-maxrate', Math.round(plan.videoKbps * 1.1) + 'k',
+    '-bufsize', (plan.videoKbps * 2) + 'k',
+    '-c:a', 'aac', '-b:a', plan.audioKbps + 'k', '-ar', '48000', '-ac', '2',
+    '-movflags', '+faststart', '-t', plan.durationSec.toFixed(3), outName];
+}
+
 /* Extract-audio args for analysis: mono 16 kHz WAV, capped for speed. */
 export function extractAudioArgs(srcName, outName, capSec = 3600) {
   return ['-i', srcName, '-vn', '-ac', '1', '-ar', '16000', '-t', String(capSec), outName];

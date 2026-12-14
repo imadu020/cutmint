@@ -32,6 +32,7 @@ export const S = {
   canvasColor: '#000000', // used when canvasBg==='color'
   beat: { bpm: 120, offset: 0, enabled: false }, // beat grid — OFF by default; nothing snaps until enabled
   exportPreset: 'p720',
+  exportSizeTargetMB: 0, // 0 = original quality; 16/25/50 = WhatsApp/slow-internet cap
   selected: null,   // {type:'clip'|'audio'|'caption'|'text'|'media', id}
   playhead: 0,
   name: 'Untitled project',
@@ -174,7 +175,7 @@ export function snapshot() {
     clips: S.clips, audioClips: S.audioClips, captions: S.captions, texts: S.texts,
     overlays: S.overlays,
     capStyle: S.capStyle, duckMusic: S.duckMusic, name: S.name,
-    beat: S.beat, exportPreset: S.exportPreset,
+    beat: S.beat, exportPreset: S.exportPreset, exportSizeTargetMB: S.exportSizeTargetMB || 0,
     canvasBg: S.canvasBg, canvasColor: S.canvasColor
   };
 }
@@ -191,6 +192,7 @@ function applyData(d) {
   S.duckMusic = d.duckMusic !== false;
   S.beat = { bpm: 120, offset: 0, enabled: false, ...((d.beat && typeof d.beat === 'object') ? d.beat : {}) };
   S.exportPreset = typeof d.exportPreset === 'string' ? d.exportPreset : 'p720';
+  S.exportSizeTargetMB = [16, 25, 50].includes(+d.exportSizeTargetMB) ? +d.exportSizeTargetMB : 0;
   S.name = d.name || 'Untitled project';
   S.selected = null;
   S.playhead = 0;

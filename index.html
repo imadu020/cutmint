@@ -60,7 +60,7 @@ document.getElementById('phBanner').hidden=false;})();
   <div class="sc-in">
     <p class="sc-eyebrow">CutMint · Free online video editor · No watermark · No sign-up</p>
     <h1>CutMint: a full video editor in your browser — <span class="grad">free, no watermark.</span></h1>
-    <p class="sc-sub">Drop in up to 200 clips. Auto-Edit cuts them to the beat, or edit by hand: 16 transitions, draw-your-own speed curves playing live in the preview, karaoke captions, undo/redo. Export real MP4 up to 1080×1920. Nothing is uploaded — your device does the work.</p>
+    <p class="sc-sub">Drop in up to 200 clips. Auto-Edit cuts them to the beat, or edit by hand: 16 transitions, draw-your-own speed curves playing live in the preview, karaoke captions, undo/redo. Export real MP4 up to 1080×1920, or compress locally to under 16/25/50 MB for WhatsApp and slow internet. Nothing is uploaded — your device does the work.</p>
     <div class="sc-cta">
       <button class="sc-btn" id="scStart" type="button">▶ Start editing — pick your clips</button>
       <button class="sc-btn ghost" id="scTemplate" type="button">Try the Shorts template</button>
@@ -326,6 +326,15 @@ document.getElementById('phBanner').hidden=false;})();
         <label><input type="checkbox" id="expDuck" checked> Duck music under voices</label>
         <label><input type="checkbox" id="expCaps" checked> Burn captions into the video</label>
         <label><input type="checkbox" id="expNorm"> Level out the volume (normalize to −14 LUFS)</label>
+        <label>File size
+          <select id="expSizeTarget">
+            <option value="0">Original quality (no size limit)</option>
+            <option value="16">Compress for WhatsApp / slow internet — under 16 MB</option>
+            <option value="25">Compress for slow internet — under 25 MB</option>
+            <option value="50">Compress for slow internet — under 50 MB</option>
+          </select>
+        </label>
+        <p class="hint" id="expSizeHint">Compression happens on your device, like everything in CutMint — nothing is uploaded. Smaller target = smaller frame and lower bitrate; if your export is already under the target, it is kept untouched.</p>
         <label>File name <input type="text" id="expName" value="cutmint-video.mp4"></label>
         <button id="btnExport" class="btn primary big" type="button">Export MP4</button>
         <div class="progress-wrap" id="expProgressWrap" style="display:none">

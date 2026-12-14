@@ -9,7 +9,7 @@
    block in runExport. */
 import { S, mediaById, clipLen } from './state.js';
 import { clamp } from './core.js';
-import { segmentArgs, joinArgs, finalPassArgs, expandSpeedCurve, PRESETS } from './ffargs.js';
+import { segmentArgs, joinArgs, finalPassArgs, expandSpeedCurve, PRESETS, targetSizePlan, compressArgs } from './ffargs.js';
 import * as ffw from './ffwrap.js';
 import { mediaBytes } from './analysis.js';
 import { captionFramePlan, drawWordCaptionPng } from './captions.js';
@@ -78,7 +78,7 @@ function drawTextPng(tx, W, H) {
   }, W, H);
 }
 
-export async function runExport({ preset, burnCaptions, duck, filename, ui, normalize = false }) {
+export async function runExport({ preset, burnCaptions, duck, filename, ui, normalize = false, sizeTargetMB = 0 }) {
   const { w: W, h: H } = PRESETS[preset]; // PRESETS keys are lowercase w/h — the old {W,H} destructure was undefined, making every caption/text PNG a 0x0 canvas (toBlob -> null crash in the browser export path)
   const setP = (frac, label) => ui.progress(clamp(frac, 0, 1), label);
   const totalDur = S.clips.reduce((a, c) => a + clipLen(c), 0);
@@ -215,7 +215,42 @@ export async function runExport({ preset, burnCaptions, duck, filename, ui, norm
       current = 'final.mp4';
     }
 
-    // 5) download
+    // 5) optional target-size compression (WhatsApp / slow internet).
+    // Fully local re-encode of the finished edit. If the render is
+    // already under the cap we keep it untouched (better quality,
+    // faster); otherwise encode to the plan, check the REAL bytes,
+    // and retry once lower if x264 overshot — the size we report is
+    // the size of the file that actually downloads.
+    let sizeNote = '';
+    const targetMB = [16, 25, 50].includes(+sizeTargetMB) ? +sizeTargetMB : 0;
+    if (targetMB) {
+      const before = await ffw.readFile(current);
+      if (before.length <= targetMB * 1000000) {
+        sizeNote = ` Already under ${targetMB} MB, so no compression was needed.`;
+      } else {
+        let scale = 1, done = false;
+        for (let attempt = 0; attempt < 2 && !done; attempt++) {
+          const plan = targetSizePlan(targetMB, joinedDur, preset, scale);
+          setP(0.93, `Compressing for WhatsApp / slow internet — aiming under ${targetMB} MB (${plan.w}×${plan.h}, ${plan.videoKbps} kbps video)…`);
+          ffw.setProgress(({ time }) => setP(0.93 + 0.04 * Math.min(1, time / 1e6 / Math.max(1, joinedDur)), `Compressing to under ${targetMB} MB…`));
+          const outName = attempt ? 'compressed2.mp4' : 'compressed.mp4';
+          await ffw.exec(compressArgs(current, outName, plan));
+          ffw.setProgress(null);
+          written.push(outName);
+          const data = await ffw.readFile(outName);
+          if (data.length <= targetMB * 1000000 || attempt === 1) {
+            current = outName; done = true;
+            sizeNote = data.length <= targetMB * 1000000
+              ? ` Compressed locally to ${(data.length / 1000000).toFixed(1)} MB (under your ${targetMB} MB target).`
+              : ` Compressed locally to ${(data.length / 1000000).toFixed(1)} MB — still over ${targetMB} MB after two tries; trim the video or pick a bigger target.`;
+          } else {
+            scale = Math.max(0.2, (targetMB * 1000000 / data.length) * 0.97);
+          }
+        }
+      }
+    }
+
+    // 6) download
     setP(0.97, 'Preparing download…');
     const data = await ffw.readFile(current);
     const blob = new Blob([data.buffer], { type: 'video/mp4' });
@@ -235,11 +270,11 @@ export async function runExport({ preset, burnCaptions, duck, filename, ui, norm
     } catch (e) { /* storage or popups unavailable — download already underway */ }
     setTimeout(() => URL.revokeObjectURL(a.href), 8000);
     if (captionsTruncated) {
-      setP(1, `Done — your MP4 is downloading. Warning: some caption frames were not burned in (200-cue / 240-word-frame caps) — split the project to include them all.`);
+      setP(1, `Done — your MP4 is downloading.${sizeNote} Warning: some caption frames were not burned in (200-cue / 240-word-frame caps) — split the project to include them all.`);
     } else {
-      setP(1, 'Done — your MP4 is downloading.');
+      setP(1, 'Done — your MP4 is downloading.' + sizeNote);
     }
-    return { duration: joinedDur, size: blob.size, usedAss: false };
+    return { duration: joinedDur, size: blob.size, usedAss: false, sizeTargetMB: targetMB, sizeNote };
   } finally {
     for (const f of written) ffw.deleteFile(f);
     ffw.setProgress(null);

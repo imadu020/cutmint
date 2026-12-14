@@ -283,6 +283,8 @@ $('#btnSilence').addEventListener('click', async () => {
 
 /* ---------- export ---------- */
 $('#expDuck').addEventListener('change', (e) => { S.duckMusic = e.target.checked; changed(); });
+const sizeSel = $('#expSizeTarget');
+if (sizeSel) sizeSel.addEventListener('change', (e) => { S.exportSizeTargetMB = +e.target.value || 0; changed(); });
 let exporting = false;
 $('#btnExport').addEventListener('click', async () => {
   if (exporting) return;
@@ -297,6 +299,7 @@ $('#btnExport').addEventListener('click', async () => {
       burnCaptions: $('#expCaps').checked,
       duck: $('#expDuck').checked,
       normalize: $('#expNorm') ? $('#expNorm').checked : false,
+      sizeTargetMB: $('#expSizeTarget') ? +$('#expSizeTarget').value || 0 : 0,
       filename: $('#expName').value.trim() || 'cutmint-video.mp4',
       ui: { progress: (f, label) => { $('#expBar').style.transform = 'scaleX(' + f + ')'; $('#expLabel').textContent = label; } }
     });
@@ -338,6 +341,8 @@ function renderProjects() {
     : 'Auto-saves on this device as you work.';
   const duckBox = $('#expDuck');
   if (duckBox && document.activeElement !== duckBox) duckBox.checked = !!S.duckMusic;
+  const sizeBox = $('#expSizeTarget');
+  if (sizeBox && document.activeElement !== sizeBox) sizeBox.value = String(S.exportSizeTargetMB || 0);
   const list = $('#projList');
   list.innerHTML = projects.map(p => {
     const bits = [];
