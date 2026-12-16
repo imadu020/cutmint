@@ -66,7 +66,105 @@ document.getElementById('phBanner').hidden=false;})();
       <button class="sc-btn" id="scStart" type="button">▶ Start editing — pick your clips</button>
       <button class="sc-btn ghost" id="scTemplate" type="button">Try the Shorts template</button>
     </div>
-    <p class="sc-note">No account. No render queue. No watermark feature exists in the code. <a href="how-it-works/" style="color:inherit;text-decoration:underline">How CutMint works</a> · <a href="no-watermark-video-editor/" style="color:inherit;text-decoration:underline">Why exports are clean</a></p>
+    
+<style>
+.sd-wrap{max-width:760px;margin:18px auto 4px;text-align:left;font-family:inherit}
+.sd-drop{display:flex;flex-direction:column;align-items:center;gap:4px;width:100%;padding:22px 16px;border:3px dashed #0a7a4b;border-radius:18px;background:#eafff3;color:#07331e;cursor:pointer;font-size:20px;font-weight:800;line-height:1.25}
+.sd-drop small{font-size:14px;font-weight:600;color:#24513c}
+.sd-drop.sd-over{background:#c9f7dd;border-color:#065f39}
+.sd-drop:focus-visible{outline:4px solid #25fb8e;outline-offset:2px}
+.sd-panel{margin-top:12px;background:#fff;color:#14201a;border:2px solid #0a7a4b;border-radius:18px;padding:16px}
+.sd-panel[hidden]{display:none}
+.sd-title{font-size:19px;font-weight:800;margin:0 0 4px;word-break:break-word}
+.sd-sub{font-size:14px;margin:0 0 12px;color:#3c4a42}
+.sd-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.sd-opt{display:flex;flex-direction:column;justify-content:center;gap:2px;min-height:62px;padding:12px 14px;border-radius:14px;border:2px solid #0a7a4b;background:#07331e;color:#fff;text-decoration:none;font-size:17px;font-weight:800;line-height:1.2;cursor:pointer;text-align:left;font-family:inherit}
+.sd-opt small{font-size:13px;font-weight:600;color:#b9f4d2}
+.sd-opt:hover,.sd-opt:focus-visible{background:#0a7a4b}
+.sd-note{font-size:13px;color:#3c4a42;margin:12px 0 0}
+</style>
+<div class="sd-wrap" id="sdCut">
+<button class="sd-drop" type="button" id="sdCutDrop">Drop your video here<small>We detect it and show your options — trim, WhatsApp size, Shorts. Nothing is uploaded.</small></button>
+<input type="file" id="sdCutInput" accept="video/*,audio/*,image/*" hidden>
+<div class="sd-panel" id="sdCutPanel" hidden aria-live="polite">
+<p class="sd-title" id="sdCutTitle"></p>
+<p class="sd-sub" id="sdCutSub"></p>
+<div class="sd-grid" id="sdCutGrid"></div>
+<p class="sd-note" id="sdCutNote"></p>
+</div>
+</div>
+<script>
+(function(){
+var SD_ID="sdCut";
+var SD_NOTE="Your video stays on this device. For tools on another page, pick the same video again there.";
+
+function sdExt(name){var m=/\.([a-z0-9]+)$/i.exec(name||"");return m?m[1].toLowerCase():"";}
+function sdDetect(name,type){
+  var e=sdExt(name);
+  function o(t,s,href){return{t:t,s:s,href:href};}
+  if(["mp4","mov","webm","mkv","avi","m4v"].indexOf(e)>-1||/^video\//.test(type))return{label:"This is a video",options:[
+    o("Trim it","Trim Video · this site","/trim-video-online/"),
+    {t:"Compress for WhatsApp",s:"Opens in the editor below — export under 16/25/50 MB",act:"editor"},
+    o("Make a Short / Reel","YouTube Shorts Editor · this site","/youtube-shorts-editor/"),
+    o("Add captions","Add Captions · this site","/add-captions-to-video/"),
+    o("Change shape (9:16, 1:1, 16:9)","Aspect Ratio · this site","/change-video-aspect-ratio/"),
+    o("Speed it up","Speed Up Video · this site","/speed-up-video-online/")]};
+  if(["mp3","wav","m4a","ogg","flac","aac"].indexOf(e)>-1||/^audio\//.test(type))return{label:"This is an audio file",options:[
+    {t:"Use it in a video — here",s:"Loads into the editor below as music/voice",act:"editor"},
+    {t:"Work with the sound",s:"SoundMint",href:"https://soundmint-b7t.pages.dev",ext:true},
+    {t:"Make subtitles from it",s:"SubtitleFlow",href:"https://subtitleflow-ai.pages.dev",ext:true}]};
+  if(["jpg","jpeg","png","webp","gif","bmp","avif"].indexOf(e)>-1||/^image\//.test(type))return{label:"This is an image, not a video",options:[
+    {t:"Use it in a video — here",s:"Loads into the editor below",act:"editor"},
+    {t:"Compress / resize it",s:"Image Tools Hub",href:"https://imagetoolshub-38j.pages.dev",ext:true}]};
+  return{label:"This does not look like a video"+(e?" (."+e+")":""),note:"Honest answer: CutMint edits video (MP4, MOV, WebM and similar). For other files, drop it on WebMint and it will route you.",options:[
+    {t:"All WebMint tools",s:"WebMint — drop the file there",href:"https://webmintpk.pages.dev",ext:true}]};
+}
+
+
+function sdAction(act,file){
+  if(act!=="editor")return;
+  var target=document.getElementById("filePick");
+  try{var dt=new DataTransfer();dt.items.add(file);target.files=dt.files;target.dispatchEvent(new Event("change",{bubbles:true}));}catch(err){}
+  var ed=document.getElementById("editor");if(ed)ed.scrollIntoView({block:"start",behavior:"smooth"});
+}
+
+if(typeof window!=="undefined")window.__sdDetect_sdCut=sdDetect;
+if(typeof document==="undefined")return;
+
+  var drop=document.getElementById(SD_ID+"Drop"),input=document.getElementById(SD_ID+"Input"),
+      panel=document.getElementById(SD_ID+"Panel"),title=document.getElementById(SD_ID+"Title"),
+      sub=document.getElementById(SD_ID+"Sub"),grid=document.getElementById(SD_ID+"Grid"),
+      note=document.getElementById(SD_ID+"Note"),current=null;
+  if(!drop||!input||!panel)return;
+  function fmtSize(n){if(n<1024)return n+" B";if(n<1048576)return (n/1024).toFixed(1)+" KB";return (n/1048576).toFixed(1)+" MB";}
+  function show(file){
+    if(!file)return; current=file;
+    var d=sdDetect(file.name,file.type||"");
+    title.textContent=file.name+" ("+fmtSize(file.size)+")";
+    sub.textContent=d.label+" — what do you want to do?";
+    grid.innerHTML="";
+    d.options.forEach(function(o){
+      var el;
+      if(o.act){el=document.createElement("button");el.type="button";el.addEventListener("click",function(){sdAction(o.act,current);});}
+      else{el=document.createElement("a");el.href=o.href;if(o.ext){el.target="_blank";el.rel="noopener";}}
+      el.className="sd-opt";el.innerHTML="";
+      var b=document.createElement("span");b.textContent=o.t;el.appendChild(b);
+      if(o.s){var s=document.createElement("small");s.textContent=o.s;el.appendChild(s);}
+      grid.appendChild(el);
+    });
+    note.textContent=d.note||SD_NOTE;
+    panel.hidden=false;
+    panel.scrollIntoView({block:"nearest",behavior:"smooth"});
+  }
+  drop.addEventListener("click",function(){input.click();});
+  input.addEventListener("change",function(){show(input.files[0]);});
+  ["dragenter","dragover"].forEach(function(ev){drop.addEventListener(ev,function(e){e.preventDefault();drop.classList.add("sd-over");});});
+  ["dragleave","drop"].forEach(function(ev){drop.addEventListener(ev,function(e){e.preventDefault();drop.classList.remove("sd-over");});});
+  drop.addEventListener("drop",function(e){show(e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0]);});
+})();
+
+</script>
+<p class="sc-note">No account. No render queue. No watermark feature exists in the code. <a href="how-it-works/" style="color:inherit;text-decoration:underline">How CutMint works</a> · <a href="no-watermark-video-editor/" style="color:inherit;text-decoration:underline">Why exports are clean</a></p>
     <div class="sc-timeline" aria-hidden="true">
       <div class="sc-tl-ruler"><span>0:00</span><span>0:10</span><span>0:20</span><span>0:30</span></div>
       <div class="sc-tl-lane"><span class="sc-clip" style="flex:3">Clip 1</span><span class="sc-clip alt" style="flex:2">Clip 2</span><span class="sc-clip" style="flex:4">Clip 3 — speed curve</span><span class="sc-clip alt" style="flex:2">Clip 4</span><span class="sc-playhead"></span></div>

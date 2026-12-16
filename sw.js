@@ -4,7 +4,7 @@
    static assets are stale-while-revalidate. Ads and analytics are never
    intercepted or cached (and the FFmpeg CDN engine is the one cross-origin exception, cache-first after first online use), so ad code can never go stale
    in this cache. Bump VERSION when the precache list changes. */
-const VERSION = 'v4-20261216';
+const VERSION = 'v5-20261216sd';
 const SHELL_CACHE = 'cutmint-shell-' + VERSION;
 const RUNTIME_CACHE = 'cutmint-runtime-v1';
 const FFMPEG_CACHE = 'cutmint-ffmpeg-v1'; /* kept across shell updates: the engine is ~32 MB */
