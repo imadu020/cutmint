@@ -1,3 +1,4 @@
+@import url("https://fonts.googleapis.com/css2?family=Nunito:wght@700;800;900&display=swap");
 /* CutMint showcase hero — design rebuild 16 Dec (batch 2).
    Subject: a video editor. Deep teal cutting-room field (brand-deep family,
    not near-black), hard mint solid, left-aligned, and a CSS timeline strip
@@ -32,3 +33,8 @@
 .sc-card .vs{color:#7CF5DC;font-size:12.5px;font-weight:700}
 @media (max-width:560px){.sc-clip{font-size:10.5px;padding:0 6px}.sc-cta .sc-btn{flex:1 1 100%}}
 @media (prefers-reduced-motion:reduce){.showcase canvas.sc-bg{display:none}}
+
+/* rounded18: Nunito ExtraBold headings/logo, sentence-case eyebrows (Imad 18 Dec) */
+h1,h2,h3,.logo,.brand,.site-title,.nav-logo,.hero-title,.card h3{font-family:"Nunito","Source Sans 3",system-ui,-apple-system,"Segoe UI",sans-serif;font-weight:800;letter-spacing:-.01em;line-height:1.12}
+h1 span,h2 span{color:inherit;background:none;-webkit-background-clip:initial;background-clip:initial;-webkit-text-fill-color:currentColor}
+[class*="eyebrow"],[class*="kicker"]{font-family:"Nunito","Source Sans 3",system-ui,sans-serif;font-weight:700;text-transform:none;letter-spacing:.01em;font-style:normal}
